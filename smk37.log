@@ -1,0 +1,19 @@
+01:34:40 + python3 -m pip install -q Pillow
+01:34:46 + node tools/gen_aura.js
+01:34:46 /home/runner/work/Synth/Synth/smk37/tools/gen_aura.js:19
+01:34:46 REMOVIDOS.forEach(n => { if (!ctx.FACTORY.some(p => p.name === n)) throw new Error('gen_aura: preset removido não existe no app: ' + n); });
+01:34:46                                                                    ^
+01:34:46 
+01:34:46 Error: gen_aura: preset removido não existe no app: DRIVE
+01:34:46     at /home/runner/work/Synth/Synth/smk37/tools/gen_aura.js:19:74
+01:34:46     at Array.forEach (<anonymous>)
+01:34:46     at Object.<anonymous> (/home/runner/work/Synth/Synth/smk37/tools/gen_aura.js:19:11)
+01:34:46     at Module._compile (node:internal/modules/cjs/loader:1781:14)
+01:34:46     at Object..js (node:internal/modules/cjs/loader:1913:10)
+01:34:46     at Module.load (node:internal/modules/cjs/loader:1505:32)
+01:34:46     at Function._load (node:internal/modules/cjs/loader:1309:12)
+01:34:46     at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)
+01:34:46     at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)
+01:34:46     at node:internal/main/run_main_module:36:49
+01:34:46 
+01:34:46 Node.js v22.24.0
