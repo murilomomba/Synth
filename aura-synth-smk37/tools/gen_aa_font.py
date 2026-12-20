@@ -36,7 +36,9 @@ import aa_raster as ar  # noqa: E402
 
 FONTS = Path(__file__).resolve().parents[1] / "fonts"
 LOCAL_INTER = os.path.expanduser("~/Library/Fonts/Inter.ttc")   # 4.001: 0 Regular, 10 Medium, 12 SemiBold
-EXTRAS = [0xA9, 0xB0, 0xB7, 0xC4, 0xD6, 0xDC, 0xE3, 0xE4, 0xF6, 0xFC, 0x2026]  # (c) deg . A: O: U: a~ (AURA: CREDITS) a: o: u: (Latin-1), ...
+EXTRAS = [0xA9, 0xB0, 0xB7, 0xC4, 0xD6, 0xDC, 0xE3, 0xE4, 0xF6, 0xFC, 0x2026,  # (c) deg . A: O: U: a~ (AURA: CREDITS) a: o: u: (Latin-1), ...
+          0xC1, 0xC2, 0xC3, 0xC7, 0xC9, 0xCA, 0xCD, 0xD3, 0xD4, 0xD5, 0xDA,      # Portuguese capitals (Murilo's build): A' A^ A~ C, E' E^ I' O' O^ O~ U'
+          0xE1, 0xE2, 0xE7, 0xE9, 0xEA, 0xED, 0xF3, 0xF4, 0xF5, 0xFA]            # and small: a' a^ c, e' e^ i' o' o^ o~ u'
 CODE = {0x2026: 0x85}                  # characters outside Latin-1 -> their one-byte code in the firmware
 PHASES, PHASES_L = 4, 2                # horizontal phases per glyph (aa_raster.raster_font): S M, L
 # faces stored Huffman-coded (--huff): M and L. S, the most drawn and the least compressible (-15 %), stays

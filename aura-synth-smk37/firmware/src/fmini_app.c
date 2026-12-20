@@ -1571,8 +1571,8 @@ static void fa_support_dialog(void)
     const int32_t qx = 77, qy = 34;                       /* the white square: 25 modules of 3 px + a 2-module margin */
     int32_t r, c;
     cv_rect(0, 0, 240, 240, FA_RGB(0, 0, 0));
-    fa_ctext(120, 6, &AF_N, "AURA KEYS", FA_OR);
-    fa_ctext(120, 25, &AF_X, "Ledix Plugins", FA_RGB(255, 255, 255));
+    fa_ctext(120, 6, &AF_N, "CORING\xC3O", FA_OR);         /* (Murilo's build: was AURA KEYS) */
+    fa_ctext(120, 25, &AF_X, "vers\xE3o do Murilo, modificada em 12/2026", FA_RGB(255, 255, 255));   /* GPL-3.0 5 a */
     cv_rect(qx, qy, 87, 87, FA_RGB(255, 255, 255));
     for (r = 0; r < 25; r++) {
         c = 0;

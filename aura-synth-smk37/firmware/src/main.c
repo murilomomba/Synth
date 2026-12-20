@@ -180,7 +180,7 @@ static void fm1_fault(const fm1_crash_t *c)
     fm1_audio_stop();
     scr_wake_now();                                   /* (MENU > SCREEN OFF: the panel on first) */
     lcd_fill(0, 0, 240, 240, UI_CRASH_BG);            /* fixed, outside the palettes */
-    draw_text_line(0, 8, 240, &AF_M, "AURA KEYS ERROR", UI_CRASH_INK, UI_CRASH_BG, 1);   /* (AURA: was FELUCCA CRASH) */
+    draw_text_line(0, 8, 240, &AF_M, "CORING\xC3O: ERRO", UI_CRASH_INK, UI_CRASH_BG, 1);   /* (Murilo's build; AURA: was FELUCCA CRASH) */
     hexs(b, c->vec);
     draw_text_line(10, 40, 220, &AF_M, b, UI_CRASH_INK, UI_CRASH_BG, 0);
     hexs(b, c->pc);
