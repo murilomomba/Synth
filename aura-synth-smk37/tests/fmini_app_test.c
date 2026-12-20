@@ -91,8 +91,8 @@ static int coringao_tests(const char *dir)
     cg_redraw(dir, 210);
     cg_pad_hits(1u << 1);
     if (cg_padmode != 1u) CG_FAIL("pad 2: BATERIA");
-    cg_pad_hits(1u << 3);
-    if (!cg_kit_keys) CG_FAIL("pad 4: KIT NAS TECLAS");
+    cg_pad_hits(1u << 4);
+    if (!cg_kit_keys) CG_FAIL("pad 5: KIT NAS TECLAS");
     fm1_in.buttons = 0; fframe(); fframe();
     if (cg_scr) CG_FAIL("PATCH let go: popup closes");
     fframe();
@@ -105,10 +105,37 @@ static int coringao_tests(const char *dir)
         if (!on || cg_drum_seq == seq0 || cg_drum_last != 9u) CG_FAIL("kit pad: snare on track 2");
         fframe();
         if (!cg_pop()) CG_FAIL("kit pad: its screen");
-        fturn(EN_K1, 3);                                  /* K2: the snare's tune */
-        if (cg_drum_ofs[DV_SNARE][0] != 3) CG_FAIL("kit: K2 tunes the snare (%d)", cg_drum_ofs[DV_SNARE][0]);
-        cg_redraw(dir, 202);
+        fturn(EN_K1, 3);                                  /* K2: the pad's tune (2.7: the pad's, latched by its next hit) */
+        if (cg_kit_cur()->pad[9].tune != 3) CG_FAIL("kit: K2 tunes pad 10 (%d)", cg_kit_cur()->pad[9].tune);
         cg_pad_event(9u, 0u);
+        cg_pad_event(9u, 100u);
+        if (cg_drum_ofs[DV_SNARE][0] != 3) CG_FAIL("kit: the hit plays the pad's tune (%d)", cg_drum_ofs[DV_SNARE][0]);
+        cg_pad_event(9u, 0u);
+        cg_redraw(dir, 202);
+        fturn(EN_ALGO, 1);                                /* K7: the pad's piece, CAIXA -> CAIXA 2 */
+        if (cg_kit_cur()->pad[9].note != 40u || cg_pad_note[9] != 40u) CG_FAIL("kit: K7 the piece (%u)", cg_kit_cur()->pad[9].note);
+        cg_redraw(dir, 216);
+        cg_lr(1);                                         /* < >: the kit's page */
+        if (cg_page != 1u) CG_FAIL("kit: > its page 2");
+        fturn(EN_ALGO, 1);                                /* K7 on page 2: the kit */
+        if (cg_kit != 1u || trk[CG_DRUM_TRK].p[P_REV] != CG_KITDEF[1].rev) CG_FAIL("kit: K7 the kit (%u rev %d)", cg_kit, trk[CG_DRUM_TRK].p[P_REV]);
+        fturn(EN_K1, 5);                                  /* K2: its reverb */
+        if (cg_kit_cur()->rev != CG_KITDEF[1].rev + 10u || trk[CG_DRUM_TRK].p[P_REV] != cg_kit_cur()->rev) CG_FAIL("kit: K2 its reverb");
+        cg_redraw(dir, 217);
+        if (!cg_kits_dirty) CG_FAIL("kit: an edit to be stored");
+        /* every kit: each pad sounds (a voice on track 2) */
+        for (k = 0; k < CG_KITS; k++) {
+            uint32_t pp;
+            cg_kit = (uint8_t)k; cg_kit_apply();
+            for (pp = 0; pp < 16u; pp++) {
+                uint32_t on = 0, j;
+                cg_pad_event(pp, 100u);
+                for (j = 0; j < NVOICE; j++) on |= trk[CG_DRUM_TRK].v[j].active && trk[CG_DRUM_TRK].v[j].note == cg_pad_note[pp];
+                if (!on) CG_FAIL("kit %s pad %u: no voice", CG_KITDEF[k].name, pp + 1u);
+                cg_pad_event(pp, 0u);
+            }
+        }
+        cg_kits_factory(0); cg_kit = 0; cg_kit_apply(); cg_page = 0;
     }
     cg_kit_keys = 0; cg_padmode = 0; fframes(3200);
     /* PARA held: the TEMPO screen; taps on it 500 ms apart: 120 BPM; held on it: the click; < > its pages */
@@ -314,7 +341,91 @@ static int coringao_tests(const char *dir)
     cg_theme = 0; fframe();
     fa_gl = 1; fa_gl_row = FA_GL_CG; cg_redraw(dir, 214);
     fa_gl = 0; cg_scr = 0;
-    printf("coringao: buttons, pads, kit, tempo, metronome, count-in, chords, effects, save, setlist, settings ok\n");
+    /* 2.7: SONS. PATCH held, pad 4; the top row the categories, the bottom row the sounds */
+    {   int32_t want = cg_cat_nth(CGK_PIANO, 3);
+        static int32_t buf[CTL];
+        FILE *lv = fopen("/tmp/cg_levels.txt", "w");
+        cg_padmode = 3; cg_lib_cat = 5; fframe();
+        cg_pad_hits(1u << 0);
+        if (cg_lib_cat != CGK_PIANO) CG_FAIL("SONS: pad 1 PIANO");
+        cg_pad_hits(1u << 11);
+        if (cg_lib != want || trk[CG_LIB_TRK].eng_req != ENGI_FM6 || trk[CG_LIB_TRK].p[P_MUTE]) CG_FAIL("SONS: pad 12 E.PIANO DX on track 3 (%d)", cg_lib);
+        if (memcmp(&fm6_patch[CG_LIB_TRK][FP_NAME], "E.PIANO 1", 9)) CG_FAIL("SONS: the DX7 voice");
+        fframe();
+        if (cg_kb_route != CG_LIB_TRK + 1u || !cg_pop()) CG_FAIL("SONS: the keys on track 3, its screen");
+        {   int16_t m0 = trk[CG_LIB_TRK].p[P_E2];
+            fturn(EN_K1, 3);
+            if (trk[CG_LIB_TRK].p[P_E2] != m0 + 6) CG_FAIL("SONS: K2 BRILHO (%d)", trk[CG_LIB_TRK].p[P_E2]);
+            {   int16_t r0 = trk[CG_LIB_TRK].p[P_REV];       /* K8 (the SMK-37's; this host build is the FM-1's: called) */
+                if (!cg_k8(2) || trk[CG_LIB_TRK].p[P_REV] != r0 + 4) CG_FAIL("SONS: K8 AMBIENTE");
+            }
+            fframe();
+        }
+        cg_redraw(dir, 218);
+        cg_ch_on = 1; fframe();
+        if (trk[CG_LIB_TRK].p[P_CHRD] != trk[0].p[P_CHRD] || trk[CG_LIB_TRK].p[P_VOICE] != V_POLY) CG_FAIL("SONS: the chords on track 3 (%d %d %d lib %d)", trk[CG_LIB_TRK].p[P_CHRD], trk[0].p[P_CHRD], trk[CG_LIB_TRK].p[P_VOICE], cg_lib);
+        cg_ch_on = 0; fframe();
+        cg_lr(1);
+        if (cg_lib != want + 1) CG_FAIL("SONS: > the next sound");
+        /* every sound: it loads, and a note sounds (its level to /tmp/cg_levels.txt) */
+        for (k = 0; k < CG_LIB_N; k++) {
+            track_t *t;
+            uint32_t b, j;
+            int64_t e = 0;
+            int32_t pk = 0;
+            cg_lib_load(k);
+            t = CG_LIB[k].eng == ENGI_FMINI ? &trk[0] : &trk[CG_LIB_TRK];
+            if (CG_LIB[k].eng == ENGI_FMINI ? (cg_lib >= 0 || fa_cur_slot() != CG_LIB[k].pre) : cg_lib != (int32_t)k)
+                CG_FAIL("SONS: sound %u %s does not load", k, cg_lib_name(k));
+            panic_req = 0;
+            for (j = 0; j < NVOICE; j++) t->v[j].active = 0;
+            engine_block(t);
+            t->p[P_MUTE] = 0;
+            trk_note_on(t, 60, 100);
+            {   int64_t w = 0;                            /* the loudest 46 ms of 1.5 s (a pad's swell, a pluck's strike) */
+                int32_t wmax = 0;
+                for (b = 0; b < 2000u; b++) {
+                    engine_block(t);
+                    memset(buf, 0, sizeof buf);
+                    track_render(t, buf, CTL);
+                    for (j = 0; j < CTL; j++) {
+                        int32_t a = buf[j] < 0 ? -buf[j] : buf[j];
+                        e += (int64_t)a;
+                        w += a;
+                        if (a > pk) pk = a;
+                    }
+                    if ((b & 63u) == 63u) {
+                        if ((int32_t)(w / (64 * CTL)) > wmax) wmax = (int32_t)(w / (64 * CTL));
+                        w = 0;
+                    }
+                }
+                e = wmax;
+            }
+            trk_note_off(t, 60);
+            for (j = 0; j < NVOICE; j++) t->v[j].active = 0;
+            if (lv) fprintf(lv, "%3u %-6s %-14s %-9s mean %7lld peak %7d lvl %d\n", k, CG_CAT[CG_LIB[k].cat], cg_lib_name(k),
+                            cg_lib_engine(k), (long long)e, pk, t->p[P_LEVEL]);
+            if (pk == 0) CG_FAIL("SONS: sound %u %s is silent", k, cg_lib_name(k));
+        }
+        if (lv) fclose(lv);
+        trk[0].p[P_MUTE] = 0;
+        cg_lib_load((uint32_t)want);
+        fpress(B_SCL);                                    /* a sound page's button: the keys back to AURA */
+        fframe();
+        if (cg_lib >= 0 || cg_kb_route) CG_FAIL("SONS: SCALE tap, back to AURA (%d %u)", cg_lib, (unsigned)cg_kb_route);
+        cg_lib_load((uint32_t)want);
+        fpress(B_SAVE);
+        if (cg_scr == CG_SAVE) CG_FAIL("SONS: BT does not save a library sound");
+        /* a setlist song holds a library sound */
+        cg_sl_read();
+        cg_song(5)->used = 3; cg_song(5)->slot = (uint8_t)(want + 2); cg_song(5)->bpm = 0;
+        cg_sl_play(5);
+        if (cg_lib != want + 2) CG_FAIL("setlist: a song's library sound");
+        cg_song(5)->used = 0;
+        cg_padmode = 0; cg_lib_off(); fframe();
+        if (trk[CG_LIB_TRK].p[P_MUTE] != 1) CG_FAIL("SONS off: track 3 muted");
+    }
+    printf("coringao: buttons, pads, kit, tempo, metronome, count-in, chords, effects, save, setlist, settings, sons ok\n");
     return 0;
 }
 

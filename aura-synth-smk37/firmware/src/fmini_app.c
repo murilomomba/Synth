@@ -2960,7 +2960,7 @@ static void fa_input(void)
     fa_smk_input(pressed);
 #endif
 #if BOARD_SMK37
-    if ((s = panel_enc(EN_PRESET)) != 0 && !fa_gl) {
+    if ((s = panel_enc(EN_PRESET)) != 0 && !fa_gl && !cg_k8(s)) {   /* (2.7: on SONS's screen, the sound's reverb) */
         /* AURA (the owner's): K8 is fixed to the FILTER's CUTOFF (page FILT, control 0); turned, it shows FILT for 1 s like
          * a fader and the page before comes back; the cursor stays where it is. In the SAVE dialog it still
          * moves the slot (< / > do as well) */
@@ -3335,6 +3335,7 @@ static void fa_init(void)
     fa_cfg_load();
     cg_cfg_load();                                           /* (Murilo's build: its settings, track 2 the kit) */
     cg_drum_init();
+    cg_lib_boot_load();                                      /* (2.7: the library sound that was playing) */
     fa_pal_set(cg_theme);
     if (cg_padmode == 2u)
         cg_sl_read();

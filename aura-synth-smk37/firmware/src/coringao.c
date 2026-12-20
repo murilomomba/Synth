@@ -20,6 +20,16 @@ static uint8_t cg_theme, cg_padmode, cg_kit_keys, cg_pedal, cg_sl_palco = 1;   /
 static uint8_t cg_ch_on, cg_ch_type, cg_ch_pos, cg_ch_bass, cg_root = 7, cg_scale = 1, cg_kit;
 static int8_t cg_ch_oct;
 static uint8_t cg_cin;                                    /* the count-in, bars */
+/* 2.7: SONS, the library (coringao_sons.c): a sound of another engine plays on track 3 (CG_LIB_TRK), the keys there */
+#define CG_LIB_TRK 2u                                     /* (track 3) */
+static int16_t cg_lib = -1;                               /* the library sound on track 3, -1 none (the keys: track 1) */
+static int16_t cg_lib_pick = -1;                          /* the last one chosen (an AURA one too: the pads' light) */
+static uint8_t cg_lib_cat, cg_lib_page, cg_lib_voice, cg_lib_boot;
+static void cg_lib_off(void);
+static void cg_lib_load(uint32_t i);
+static void cg_lib_step(int32_t d);
+static void cg_lib_track(void);
+static int cg_drum_on(void);
 static uint8_t cg_fx_lock;                                /* NOTE REPEAT tapped: the pads stay the effects */
 static uint8_t cg_cfg_dirty;
 static uint32_t cg_toast_until;
@@ -55,11 +65,28 @@ typedef struct {
     uint8_t used;                                         /* 1: a song */
 } cg_song_t;
 _Static_assert(sizeof(cg_song_t) == 36u, "setlist song layout");
-#define CG_SL_MAGIC 0x434C5331u                           /* "CLS1" */
+#define CG_SL_MAGIC1 0x434C5331u                          /* "CLS1": 2.6.9's object, the setlists alone */
+#define CG_SL_MAGIC 0x434C5332u                           /* "CLS2" (2.7): the setlists and the 16 kits */
+/* 2.7: the kits, pad by pad (the piece, its moves, its level) and the kit's effects; what is not here is the kit's own
+ * (cg_kitdef_t). In the same storage object as the setlists (OBJ_SETLIST) */
+#define CG_KITS 16u
+typedef struct {
+    uint8_t note;                                         /* the piece: a GM note (CG_PIECES) */
+    int8_t tune, dec, tone;                               /* semitones; decay and tone moved from the kit's */
+    uint8_t lvl;                                          /* 0..127 */
+} cg_kpad_t;
+typedef struct {
+    cg_kpad_t pad[16];
+    uint8_t rev, dly, drv, dist;                          /* REVERB DELAY sends, DRIVE (the kit's soft clip), DISTORTION send */
+} cg_kit_t;
+_Static_assert(sizeof(cg_kit_t) == 84u, "kit layout");
 typedef struct {
     uint32_t magic;
     cg_song_t s[CG_SL_N][CG_SL_SONGS];
+    cg_kit_t k[CG_KITS];
 } cg_setlist_t;
+#define CG_SL_SIZE1 (4u + sizeof(cg_song_t) * CG_SL_N * CG_SL_SONGS)   /* "CLS1"'s size */
+_Static_assert(sizeof(cg_setlist_t) <= 3840u, "the setlists and kits: one storage object");
 static cg_setlist_t cg_sl __attribute__((aligned(4), section(".pool")));
 static uint8_t cg_sl_n, cg_sl_cur = 0xFF, cg_sl_view = 1, cg_sl_loaded;
 static uint8_t cg_sl_edit, cg_sl_pos;                     /* SLEDIT: the song edited, the letter */
@@ -74,22 +101,16 @@ static uint8_t *cg_cfg(uint32_t i) { return &favorites.factory[10u + i / 32u][i 
 #define CG_CFG_MAGIC1 0x01u
 enum { CGC_THEME = 2, CGC_PADS, CGC_KITKEYS, CGC_PEDAL, CGC_SLPALCO, CGC_CLKOUT, CGC_SND, CGC_METER, CGC_SUB, CGC_CIN, CGC_ACC,
        CGC_VOL, CGC_VIS, CGC_CHON, CGC_CHTYPE, CGC_CHPOS, CGC_CHOCT, CGC_CHBASS, CGC_ROOT, CGC_SCALE, CGC_KIT, CGC_SLN,
-       CGC_DRUM = 32, CGC_LANE = CGC_DRUM + 24, CGC_END = CGC_LANE + 8 };
+       CGC_LIB, CGC_LIBCAT,                                   /* 2.7: the library sound playing (+1, 0 none), its category */
+       CGC_END = 64 };                                    /* (32..63: 2.6.x's kit edits, retired in 2.7: the pads' now) */
 _Static_assert(CGC_END <= 128u, "Coringão settings: rows 10..13");
 static uint32_t cg_b(uint32_t i, uint32_t max, uint32_t def) { uint32_t v = *cg_cfg(i); return v <= max ? v : def; }
 static void cg_cfg_load(void)
 {
-    uint32_t i, k;
-    if (*cg_cfg(0) != CG_CFG_MAGIC0 || *cg_cfg(1) != CG_CFG_MAGIC1) {   /* none yet: as they come */
-        for (i = 0; i < 8u; i++) {
-            for (k = 0; k < 3u; k++)
-                cg_drum_ofs[i][k] = 0;
-            trk[CG_DRUM_TRK].p[P_LN0 + i] = 127;
-        }
+    if (*cg_cfg(0) != CG_CFG_MAGIC0 || *cg_cfg(1) != CG_CFG_MAGIC1)   /* none yet: as they come */
         return;
-    }
     cg_theme = (uint8_t)cg_b(CGC_THEME, 1, 0);
-    cg_padmode = (uint8_t)cg_b(CGC_PADS, 2, 0);
+    cg_padmode = (uint8_t)cg_b(CGC_PADS, 3, 0);
     cg_kit_keys = (uint8_t)cg_b(CGC_KITKEYS, 1, 0);
     cg_pedal = (uint8_t)cg_b(CGC_PEDAL, 1, 0);
     cg_sl_palco = (uint8_t)cg_b(CGC_SLPALCO, 1, 1);
@@ -108,17 +129,13 @@ static void cg_cfg_load(void)
     cg_ch_bass = (uint8_t)cg_b(CGC_CHBASS, 1, 0);
     cg_root = (uint8_t)cg_b(CGC_ROOT, 11, 7);
     cg_scale = (uint8_t)cg_b(CGC_SCALE, 15, 1);
-    cg_kit = (uint8_t)cg_b(CGC_KIT, 3, 0);
+    cg_kit = (uint8_t)cg_b(CGC_KIT, CG_KITS - 1u, 0);
     cg_sl_n = (uint8_t)cg_b(CGC_SLN, 3, 0);
-    for (i = 0; i < 8u; i++) {
-        for (k = 0; k < 3u; k++)
-            cg_drum_ofs[i][k] = (int8_t)*cg_cfg(CGC_DRUM + i * 3u + k);
-        trk[CG_DRUM_TRK].p[P_LN0 + i] = (int16_t)cg_b(CGC_LANE + i, 127, 127);
-    }
+    cg_lib_boot = (uint8_t)*cg_cfg(CGC_LIB);
+    cg_lib_cat = (uint8_t)cg_b(CGC_LIBCAT, 7, 0);
 }
 static void cg_cfg_save(void)
 {
-    uint32_t i, k;
     if (!cg_cfg_dirty)
         return;
     cg_cfg_dirty = 0;
@@ -146,26 +163,33 @@ static void cg_cfg_save(void)
     *cg_cfg(CGC_SCALE) = cg_scale;
     *cg_cfg(CGC_KIT) = cg_kit;
     *cg_cfg(CGC_SLN) = cg_sl_n;
-    for (i = 0; i < 8u; i++) {
-        for (k = 0; k < 3u; k++)
-            *cg_cfg(CGC_DRUM + i * 3u + k) = (uint8_t)cg_drum_ofs[i][k];
-        *cg_cfg(CGC_LANE + i) = (uint8_t)trk[CG_DRUM_TRK].p[P_LN0 + i];
-    }
+    *cg_cfg(CGC_LIB) = (uint8_t)(cg_lib + 1);
+    *cg_cfg(CGC_LIBCAT) = cg_lib_cat;
     settings_save();                                      /* (deferred while anything plays) */
 }
 
 /* ---------------------------------------------------------- setlist --- */
+static void cg_kits_factory(uint32_t from);              /* (the kit section: the kits as they come, from kit `from` on) */
 static void cg_sl_read(void)
 {
     if (cg_sl_loaded)
         return;
     cg_sl_loaded = 1;
 #if FELUCCA_FLASH
-    if (st_load(OBJ_SETLIST, &cg_sl, sizeof cg_sl) == (int)sizeof cg_sl && cg_sl.magic == CG_SL_MAGIC)
-        return;
+    {
+        int n = st_load(OBJ_SETLIST, &cg_sl, sizeof cg_sl);
+        if (n == (int)sizeof cg_sl && cg_sl.magic == CG_SL_MAGIC)
+            return;
+        if (n == (int)CG_SL_SIZE1 && cg_sl.magic == CG_SL_MAGIC1) {   /* 2.6.9 / 2.6.10's setlists: kept, the kits new */
+            cg_sl.magic = CG_SL_MAGIC;
+            cg_kits_factory(0);
+            return;
+        }
+    }
 #endif
     memset(&cg_sl, 0, sizeof cg_sl);
     cg_sl.magic = CG_SL_MAGIC;
+    cg_kits_factory(0);
 }
 static int cg_sl_write(void)
 {
@@ -333,43 +357,159 @@ static void cg_chord_apply(void)
         t->p[P_VOICE] = (int16_t)cg_voice_real;
         cg_voice_forced = 0;
     }
+    cg_lib_track();                                       /* (2.7: the library's track plays the same chords and arp) */
 }
 
 /* -------------------------------------------------------- the kit --- */
-static const char *const CG_PIECE[16] = {"TOM 1", "TOM 2", "TOM 3", "SINO", "PALMA", "ARO", "GHOST", "CHIMBAL ABERTO",
-                                         "BUMBO", "CAIXA", "CHIMBAL FECHADO", "CHIMBAL ABERTO", "BUMBO", "CAIXA",
-                                         "CHIMBAL FECHADO", "ARO"};
-static const char *const CG_KIT_NAME[4] = {"KIT 1", "KIT 2", "KIT 3", "KIT 4"};   /* DRUM's STD DEEP TIGHT PERC */
-static uint32_t cg_lane_of_pad(uint32_t p) { return drum_lane(CG_PAD_GM[p & 15u]); }
+/* 2.7: 16 kits, rock first. A kit is DRUM's (KIT, TUNE, TONE, DECY, SNAP, ACC, KICK: cg_kitdef_t) and, stored, its 16 pads
+ * (piece, tune, decay, tone, level) and effects (cg_kit_t). The pieces are GM notes: DRUM plays each with its drum and
+ * pitch (eng_drum.c DRUM_GM); pieces of one family share a lane (one voice: a ride cuts the crash it follows). A model kit
+ * (808, 909) plays its own piece in each lane: its pads are named by the lane */
+typedef struct {
+    const char *name;
+    uint8_t note;
+    int8_t tune, dec, tone;                               /* the piece's own moves (a china: brighter, a splash: short) */
+} cg_piece_t;
+static const cg_piece_t CG_PIECES[] = {
+    {"BUMBO", 36, 0, 0, 0}, {"BUMBO 2", 35, 0, 0, 0}, {"CAIXA", 38, 0, 0, 0}, {"CAIXA 2", 40, 0, 0, 0},
+    {"ARO", 37, 0, 0, 0}, {"PALMA", 39, 0, 0, 0}, {"CHIMBAL FECHADO", 42, 0, 0, 0}, {"CHIMBAL PEDAL", 44, 0, -8, -6},
+    {"CHIMBAL ABERTO", 46, 0, 0, 0}, {"TOM 1", 50, 0, 0, 0}, {"TOM 2", 48, 0, 0, 0}, {"TOM 3", 47, 0, 0, 0},
+    {"TOM 4", 45, 0, 0, 0}, {"SURDO", 43, 0, 8, 0}, {"SURDO GRAVE", 41, 0, 10, -6}, {"CRASH", 49, 0, 0, 0},
+    {"CRASH 2", 57, 0, 4, 6}, {"RIDE", 51, 0, -12, -16}, {"RIDE 2", 59, 0, -8, -10}, {"C\xDAPULA", 53, 0, 0, 0},
+    {"CHINA", 52, 0, -4, 36}, {"SPLASH", 55, 0, -36, 20}, {"COWBELL", 56, 0, 0, 0}, {"PANDEIRINHO", 54, 0, 0, 0},
+    {"CONGA", 62, 0, 0, 0}, {"CONGA GRAVE", 64, 0, 0, 0}, {"BONG\xD4", 60, 0, 0, 0}, {"TIMBAL", 65, 0, 0, 0},
+    {"AGOG\xD4", 67, 0, 0, 0}, {"CLAVE", 75, 0, 0, 0}, {"CHOCALHO", 70, 0, 0, 0},
+};
+#define CG_NPIECE (sizeof CG_PIECES / sizeof CG_PIECES[0])
+static uint32_t cg_piece_of(uint32_t note)                /* the piece a note is (CG_NPIECE: none) */
+{
+    uint32_t i;
+    for (i = 0; i < CG_NPIECE; i++)
+        if (CG_PIECES[i].note == note)
+            return i;
+    return CG_NPIECE;
+}
+/* the pads' layouts, by the pieces' notes: hardware pads 0..7 the top row, 8..15 the bottom; -n: the piece at a level */
+enum { CGL_ROCK, CGL_POP, CGL_ELETRO, CGL_PERC, CGL_N };
+static const uint8_t CG_LAYOUT[CGL_N][16] = {
+    {49, 51, 53, 52, 50, 48, 47, 43,   36, 38, 42, 46, 36, 38, 44, 37},   /* pratos, tons; bumbo caixa chimbal x2 */
+    {49, 55, 51, 39, 50, 48, 43, 54,   36, 38, 42, 46, 36, 38, 44, 37},   /* splash, palma, pandeirinho */
+    {39, 37, 56, 49, 50, 47, 43, 46,   36, 38, 42, 46, 35, 39, 42, 40},   /* eletrônico: lanes the machine's */
+    {62, 64, 60, 65, 67, 70, 75, 56,   41, 38, 37, 54, 36, 42, 46, 39},   /* percussão: congas, bongô, agogô; surdo */
+};
+static const uint8_t CG_LAYOUT_GHOST[CGL_N] = {13, 13, 0xFF, 0xFF};   /* the pad that is a ghost snare (a low level) */
+typedef struct {
+    const char *name;
+    int8_t e[7];                                          /* DRUM's KIT TUNE TONE DECY SNAP ACC KICK */
+    uint8_t lay, rev, dly, drv, dist;
+} cg_kitdef_t;
+static const cg_kitdef_t CG_KITDEF[CG_KITS] = {
+    {"ROCK", {0, 64, 64, 64, 72, 100, 0}, CGL_ROCK, 30, 0, 10, 0},
+    {"ROCK SALA", {0, 62, 60, 72, 70, 100, 0}, CGL_ROCK, 55, 0, 12, 0},
+    {"ARENA", {0, 60, 62, 82, 80, 110, 0}, CGL_ROCK, 85, 10, 16, 0},
+    {"GARAGEM", {0, 66, 80, 60, 90, 100, 0}, CGL_ROCK, 15, 0, 60, 20},
+    {"METAL", {0, 70, 86, 56, 100, 120, 0}, CGL_ROCK, 25, 0, 40, 0},
+    {"GRUNGE", {0, 58, 70, 76, 80, 100, 0}, CGL_ROCK, 40, 0, 50, 35},
+    {"PUNK", {0, 72, 76, 50, 95, 110, 0}, CGL_ROCK, 12, 0, 30, 0},
+    {"INDIE", {0, 56, 50, 60, 60, 90, 1}, CGL_ROCK, 35, 20, 10, 0},
+    {"POP", {0, 64, 66, 62, 70, 100, 0}, CGL_POP, 35, 0, 8, 0},
+    {"FUNK", {0, 68, 72, 44, 90, 100, 0}, CGL_POP, 15, 0, 10, 0},
+    {"BALADA", {0, 56, 52, 84, 50, 90, 1}, CGL_POP, 70, 15, 0, 0},
+    {"JAZZ", {0, 74, 44, 60, 30, 80, 1}, CGL_POP, 40, 0, 0, 0},
+    {"MPB", {0, 64, 60, 64, 56, 90, 1}, CGL_PERC, 30, 0, 0, 0},
+    {"LO-FI", {0, 60, 34, 58, 50, 90, 1}, CGL_POP, 25, 25, 45, 0},
+    {"808", {DK_80, 64, 64, 64, 64, 100, 0}, CGL_ELETRO, 20, 0, 0, 0},
+    {"909", {DK_10, 64, 64, 64, 64, 100, 0}, CGL_ELETRO, 20, 0, 20, 0},
+};
+static void cg_kit_factory(cg_kit_t *k, uint32_t i)      /* kit i as it comes */
+{
+    const cg_kitdef_t *d = &CG_KITDEF[i % CG_KITS];
+    uint32_t p;
+    for (p = 0; p < 16u; p++) {
+        uint32_t n = CG_LAYOUT[d->lay][p], pc = cg_piece_of(n);
+        k->pad[p].note = (uint8_t)n;
+        k->pad[p].tune = pc < CG_NPIECE ? CG_PIECES[pc].tune : 0;
+        k->pad[p].dec = pc < CG_NPIECE ? CG_PIECES[pc].dec : 0;
+        k->pad[p].tone = pc < CG_NPIECE ? CG_PIECES[pc].tone : 0;
+        k->pad[p].lvl = p == CG_LAYOUT_GHOST[d->lay] ? 48u : 127u;
+    }
+    k->rev = d->rev;
+    k->dly = d->dly;
+    k->drv = d->drv;
+    k->dist = d->dist;
+}
+static void cg_kits_factory(uint32_t from)
+{
+    uint32_t i;
+    for (i = from; i < CG_KITS; i++)
+        cg_kit_factory(&cg_sl.k[i], i);
+}
+static uint8_t cg_kits_dirty;                             /* the kits changed: written once nothing plays (cg_frame) */
+static uint32_t cg_kits_ms;
+static cg_kit_t *cg_kit_cur(void) { return &cg_sl.k[cg_kit % CG_KITS]; }
+static int cg_kit_model(void) { return CG_KITDEF[cg_kit % CG_KITS].e[0] != 0; }   /* 808 909: the machine's pieces */
+static const char *cg_pad_name(uint32_t p)                /* pad p's piece, as the kit plays it */
+{
+    static const char *const LANE[NLANE] = {"BUMBO", "CAIXA", "PALMA", "CHIMBAL FECHADO", "CHIMBAL ABERTO", "TOM", "ARO", "SINO"};
+    uint32_t n = cg_kit_cur()->pad[p & 15u].note, pc = cg_piece_of(n);
+    if (cg_kit_model()) {
+        const char *s = drum_lane_name(&trk[CG_DRUM_TRK], drum_lane(n));
+        if (s[0] == 'C' && s[1] == 'Y')
+            return "PRATO";
+        if (s[0] == 'C' && s[1] == 'O')
+            return "CONGA";
+        if (s[0] == 'C' && s[1] == 'L')
+            return "CLAVE";
+        return LANE[drum_lane(n) & (NLANE - 1u)];
+    }
+    return pc < CG_NPIECE ? CG_PIECES[pc].name : "?";
+}
+static void cg_kit_sync(void)                             /* the kit's pads and effects to the audio ISR and track 2 */
+{
+    const cg_kit_t *k = cg_kit_cur();
+    track_t *t = &trk[CG_DRUM_TRK];
+    uint32_t p;
+    for (p = 0; p < 16u; p++) {
+        cg_pad_note[p] = k->pad[p].note;
+        cg_pad_ofs[p][0] = k->pad[p].tune;
+        cg_pad_ofs[p][1] = k->pad[p].dec;
+        cg_pad_ofs[p][2] = k->pad[p].tone;
+        cg_pad_lvl[p] = k->pad[p].lvl;
+    }
+    t->p[P_E7] = (int16_t)clamp(k->drv, 0, 127);
+    t->p[P_DIST] = (int16_t)clamp(k->dist, 0, 127);
+    t->p[P_DLY] = (int16_t)clamp(k->dly, 0, 127);
+    t->p[P_REV] = (int16_t)clamp(k->rev, 0, 127);
+}
 static void cg_kit_apply(void)                            /* the kit chosen into track 2 */
 {
     track_t *t = &trk[CG_DRUM_TRK];
+    const cg_kitdef_t *d = &CG_KITDEF[cg_kit % CG_KITS];
     uint32_t i;
-    int16_t ln[8];
+    apply_preset_to(t, 0);                                /* (DRUM KIT: the rest of the sound at its defaults) */
+    for (i = 0; i < 7u; i++)
+        t->p[P_E0 + i] = d->e[i];
     for (i = 0; i < 8u; i++)
-        ln[i] = t->p[P_LN0 + i];
-    apply_preset_to(t, cg_kit & 3u);
-    for (i = 0; i < 8u; i++)
-        t->p[P_LN0 + i] = ln[i];
+        t->p[P_LN0 + i] = 127;                            /* (2.7: the levels are the pads') */
+    t->p[P_CHOR] = 0;
+    if (!t->p[P_LEVEL])
+        t->p[P_LEVEL] = 104;                              /* (a track never mixed: LEVEL's default) */
     t->p[P_AMODE] = 0;
     t->p[P_VOICE] = V_POLY;
     t->p[P_MUTE] = 0;
+    cg_kit_sync();
 }
 static void cg_drum_init(void)                             /* power-on: track 2 is the kit */
 {
     track_t *t = &trk[CG_DRUM_TRK];
-    int16_t ln[8];
     uint32_t i;
-    for (i = 0; i < 8u; i++)
-        ln[i] = t->p[P_LN0 + i];
+    cg_sl_read();                                          /* (the kits live with the setlists) */
     set_engine_of(t, ENGI_DRUM);
     t->eng_req = ENGI_DRUM;
     for (i = 0; i < NSTEP; i++)                           /* (no steps: PLAY plays the synth's sequence alone) */
         memset(&t->step[i], 0, sizeof t->step[i]);
     t->engine = t->eng_req;
     cg_kit_apply();
-    for (i = 0; i < 8u; i++)
-        t->p[P_LN0 + i] = ln[i];
 }
 
 /* --------------------------------------------------------- the modes --- */
@@ -380,7 +520,7 @@ static void cg_isr_modes(void)                            /* every frame: what t
     if (cg_pad_isr == 2u && want != 2u)
         cg_fx_clear = 1;                                  /* the effects held end (the audio ISR) */
     cg_pad_isr = want;
-    cg_kb_route = cg_kit_keys ? (uint8_t)(CG_DRUM_TRK + 1u) : 0u;
+    cg_kb_route = cg_kit_keys ? (uint8_t)(CG_DRUM_TRK + 1u) : cg_lib >= 0 ? (uint8_t)(CG_LIB_TRK + 1u) : 0u;
     cg_pedal_next = cg_pedal;
     click_mode = CLICK_OFF;                               /* (Felucca's own click: the metronome is metro_tick's) */
     cin_bars = 0;
@@ -433,8 +573,12 @@ static void cg_sl_play(uint32_t i)                        /* song i of the list:
     cg_sl_view = 1;
     if (!s->used)
         return;
-    if (s->slot < fb_count())
+    if (s->used & 2u)                                     /* (2.7: a library sound) */
+        cg_lib_load(s->slot);
+    else if (s->slot < fb_count()) {
+        cg_lib_off();
         cg_load_slot(s->slot);
+    }
     if (s->bpm) {
         song.g[G_BPM] = (int16_t)clamp(s->bpm, GP[G_BPM].min, GP[G_BPM].max);
         fmg_tempo_sync();
@@ -466,7 +610,8 @@ static void cg_sl_edit_open(uint32_t i)
         memset(&cg_sl_tmp, 0, sizeof cg_sl_tmp);
         str_cpy(cg_sl_tmp.name, "MUSICA ", 16);
         fmt_int(cg_sl_tmp.name + 7, (int32_t)i + 1);
-        cg_sl_tmp.slot = (uint8_t)fa_cur_slot();
+        cg_sl_tmp.slot = (uint8_t)(cg_lib >= 0 ? (uint32_t)cg_lib : fa_cur_slot());
+        cg_sl_tmp.used = cg_lib >= 0 ? 2u : 0u;           /* (bit 1: the sound is the library's) */
         cg_sl_tmp.bpm = (uint16_t)song.g[G_BPM];
     }
     cg_sl_pos = 0;
@@ -474,7 +619,7 @@ static void cg_sl_edit_open(uint32_t i)
 }
 static void cg_sl_edit_save(void)
 {
-    cg_sl_tmp.used = 1;
+    cg_sl_tmp.used |= 1u;
     *cg_song(cg_sl_edit) = cg_sl_tmp;
     cg_say(cg_sl_write() == 0 ? "M\xDASICA SALVA" : "ERRO AO SALVAR");
     cg_sl_cur = cg_sl_edit;
@@ -539,6 +684,8 @@ static void cg_draft_back(void)                           /* RECUPERAR: the draf
     cg_dirty = 1;
 }
 
+#include "coringao_sons.c"                                /* 2.7: SONS, the library (its own file) */
+
 /* ------------------------------------------------------------ buttons --- */
 /* CG_BTN: PATCH PARA CHORD SCALE NOTE REPEAT BT (bits 0..5). 2.6.10 (the owner's choice "A"): a tap is AURA Keys' own
  * (PATCH FILT, PARA FILT / PRESET SETTINGS, SCALE OSC / MIX, CHORD F.ENV / A.ENV, NOTE REPEAT CTRL: the press handed to
@@ -569,6 +716,8 @@ static uint32_t cg_buttons(uint32_t pressed)
         return pressed & ~mine;
     }
     /* another button (GLOBE, ARP, SEQ, PLAY, REC, FX, OCT): a screen of ours closes first */
+    if ((pressed >> panel.btn[B_FX]) & 1u)
+        cg_lib_off();                                     /* (2.7: AURA's FX page: the keys back to AURA) */
     if (pressed & ~mine) {
         uint32_t play = (pressed >> panel.btn[B_PLAY]) & 1u;
         if (cg_scr && cg_scr != CG_FXMAP && !(play && cg_scr == CG_TEMPO))
@@ -648,6 +797,10 @@ static uint32_t cg_buttons(uint32_t pressed)
                     cg_close();
                 break;
             case 5:                                       /* BT: the save options */
+                if (cg_lib >= 0) {                        /* (2.7: a library sound is not a preset) */
+                    cg_say("SONS: N\xC3O SALVA");
+                    break;
+                }
                 cg_open(CG_SAVE, 0);
                 cg_pick = fa_cur_slot() < FMINI_NFACTORY ? 1u : 0u;
                 break;
@@ -693,6 +846,8 @@ static uint32_t cg_buttons(uint32_t pressed)
             break;
         }
     }
+    if (give & ~(1u << panel.btn[B_SAVE]))
+        cg_lib_off();                                     /* (2.7: a sound page's button: the keys back to AURA) */
     return (pressed & ~mine) | give;
 }
 
@@ -738,6 +893,8 @@ static int cg_preset_hook(int32_t s)
     (void)s;
     if (cg_on && cg_dirty && !fa_sv)
         cg_draft_keep();
+    if (cg_on && !fa_sv)
+        cg_lib_off();                                     /* (2.7: an AURA preset chosen, the keys back to it) */
     return 0;
 }
 
@@ -748,9 +905,9 @@ static int cg_pad_hits(uint32_t hits)
     if (!cg_on)
         return 0;
     if (cg_scr == CG_PADS) {                              /* PATCH held: pads 1..4 the modes */
-        for (p = 0; p < 4u; p++)
+        for (p = 0; p < 5u; p++)
             if ((hits >> p) & 1u) {
-                if (p == 3u) {
+                if (p == 4u) {
                     cg_kit_keys = (uint8_t)!cg_kit_keys;
                     panic_req |= 1u;
                 } else {
@@ -774,6 +931,8 @@ static int cg_pad_hits(uint32_t hits)
     }
     if (cg_padmode == 1u)                                 /* the kit (seq.c) */
         return 1;
+    if (cg_padmode == 3u)                                 /* 2.7: SONS */
+        return cg_lib_pads(hits);
     if (cg_padmode == 2u) {                               /* the setlist: a pad is a song */
         if (cg_scr == CG_SLEDIT)
             return 1;
@@ -794,6 +953,16 @@ static int cg_lr(int32_t d)
         return 0;
     if (cg_scr && cg_scr != CG_FXMAP && cg_scr != CG_PADS) {
         cg_arrow(d);
+        return 1;
+    }
+    if (cg_scr == CG_NONE && cg_drum_on()) {             /* the kit's screen: its pages */
+        cg_page ^= 1u;
+        cg_drum_until = fm1_ms + 5000u;
+        ui.force = 1;
+        return 1;
+    }
+    if (!cg_in_setlist() && (cg_lib >= 0 || cg_padmode == 3u) && !fa_gl && !fa_sq && !fa_ar && !fa_sc) {
+        cg_lib_step(d);                                   /* (2.7: a library sound or SONS: the library's next) */
         return 1;
     }
     if (!cg_in_setlist())
@@ -876,32 +1045,62 @@ static int cg_input(void)
         fa_pp_until = 0;
     if (cg_scr == CG_NONE && cg_padmode == 1u && cg_drum_seq != cg_drum_seen) {   /* a pad of the kit: its screen */
         cg_drum_seen = cg_drum_seq;
-        cg_drum_until = fm1_ms + 3000u;
+        cg_drum_until = fm1_ms + 5000u;
         cg_drum_flash = fm1_ms + 120u;
     }
-    if (cg_scr == CG_NONE && cg_padmode == 1u && cg_drum_until && (int32_t)(fm1_ms - cg_drum_until) < 0 && !fa_gl &&
-        !fa_sv && !fa_ar && !fa_sq && !fa_sc && !fmg_fx && cg_drum_last < 16u) {   /* K2..K5 the piece; K7 the kit */
-        uint32_t ln = cg_lane_of_pad(cg_drum_last);
-        track_t *t = &trk[CG_DRUM_TRK];
+    if (cg_scr == CG_NONE && cg_drum_on() && !fa_gl && !fa_sv && !fa_ar && !fa_sq && !fa_sc && !fmg_fx &&
+        cg_drum_last < 16u) {                             /* the kit's screen: page 1 the pad struck, page 2 the kit */
+        cg_kit_t *kt = cg_kit_cur();
+        cg_kpad_t *pd = &kt->pad[cg_drum_last & 15u];
+        int moved = 0;
         for (k = 0; k < 4u; k++)
             if ((s = panel_enc(EN_K1 + k)) != 0) {
-                if (k < 3u) {
-                    static const int8_t LO[3] = {-12, -64, -64}, HI[3] = {12, 63, 63};
-                    cg_drum_ofs[ln][k] = (int8_t)clamp(cg_drum_ofs[ln][k] + (k ? s * 2 : s), LO[k], HI[k]);
-                } else
-                    t->p[P_LN0 + ln] = (int16_t)clamp(t->p[P_LN0 + ln] + s * 2, 0, 127);
-                cg_drum_until = fm1_ms + 3000u;
-                cg_cfg_dirty = 1;
+                moved = 1;
+                if (cg_page == 0u) {                      /* AFINAÇÃO DECAY TIMBRE VOLUME */
+                    if (k == 0u)
+                        pd->tune = (int8_t)clamp(pd->tune + s, -12, 12);
+                    else if (k == 1u)
+                        pd->dec = (int8_t)clamp(pd->dec + s * 2, -64, 63);
+                    else if (k == 2u)
+                        pd->tone = (int8_t)clamp(pd->tone + s * 2, -64, 63);
+                    else
+                        pd->lvl = (uint8_t)clamp((int32_t)pd->lvl + s * 3, 0, 127);
+                } else {                                  /* REVERB DELAY DRIVE DISTORÇÃO */
+                    uint8_t *f = k == 0u ? &kt->rev : k == 1u ? &kt->dly : k == 2u ? &kt->drv : &kt->dist;
+                    *f = (uint8_t)clamp((int32_t)*f + s * 2, 0, 127);
+                }
             }
         if ((s = panel_enc(EN_ALGO)) != 0) {
-            cg_kit = (uint8_t)cg_wrap(cg_kit, s, 4);
-            cg_kit_apply();
-            cg_drum_until = fm1_ms + 3000u;
-            cg_cfg_dirty = 1;
+            moved = 1;
+            if (cg_page == 0u) {                          /* K7: the pad's piece */
+                uint32_t pc = cg_piece_of(pd->note);
+                pc = cg_wrap(pc < CG_NPIECE ? pc : 0u, s, CG_NPIECE);
+                pd->note = CG_PIECES[pc].note;
+                pd->tune = CG_PIECES[pc].tune;
+                pd->dec = CG_PIECES[pc].dec;
+                pd->tone = CG_PIECES[pc].tone;
+            } else {                                      /* K7: the kit */
+                cg_kit = (uint8_t)cg_wrap(cg_kit, s, CG_KITS);
+                cg_kit_apply();
+                cg_cfg_dirty = 1;
+            }
         }
-        (void)panel_enc(EN_SELECT);
+        if ((s = panel_enc(EN_SELECT)) != 0) {            /* K6: the page, as < > */
+            cg_page ^= 1u;
+            moved = 1;
+        }
+        if (moved) {
+            cg_kit_sync();
+            cg_kits_dirty = 1;
+            cg_kits_ms = fm1_ms;
+            cg_drum_until = fm1_ms + 5000u;
+            ui.force = 1;
+        }
         return 1;
     }
+    if (cg_scr == CG_NONE && cg_lib >= 0 && !cg_drum_on() && !(cg_in_setlist() && cg_sl_view) && !fa_gl && !fa_sv &&
+        !fa_ar && !fa_sq && !fa_sc && !fmg_fx)
+        return cg_sons_input();                           /* 2.7: SONS's screen */
     if (cg_drum_until && (int32_t)(fm1_ms - cg_drum_until) >= 0) {
         cg_drum_until = 0;
         cg_cfg_save();
@@ -942,8 +1141,12 @@ static int cg_input(void)
         case CG_SLEDIT:
             if (cg_row == 0u)
                 cg_text_turn(cg_sl_tmp.name, cg_sl_pos, s);
-            else if (cg_row == 1u)
-                cg_sl_tmp.slot = (uint8_t)cg_wrap(cg_sl_tmp.slot, s, fb_count());
+            else if (cg_row == 1u) {                      /* the presets, then the library's sounds */
+                uint32_t nf = fb_count(), x = (cg_sl_tmp.used & 2u) ? nf + cg_sl_tmp.slot : cg_sl_tmp.slot;
+                x = cg_wrap(x, s, nf + CG_LIB_N);
+                cg_sl_tmp.used = (uint8_t)((cg_sl_tmp.used & 1u) | (x >= nf ? 2u : 0u));
+                cg_sl_tmp.slot = (uint8_t)(x >= nf ? x - nf : x);
+            }
             else if (cg_row == 2u)
                 cg_sl_tmp.bpm = (uint16_t)clamp((int32_t)(cg_sl_tmp.bpm ? cg_sl_tmp.bpm : song.g[G_BPM]) + s,
                                                GP[G_BPM].min, GP[G_BPM].max);
@@ -979,6 +1182,11 @@ static void cg_frame(void)                                /* every frame (fa_inp
     uint32_t h;
     if (!cg_on)
         return;
+    if (cg_kits_dirty && !cg_drum_on() && (uint32_t)(fm1_ms - cg_kits_ms) > 3000u && !transport_busy()) {
+        cg_kits_dirty = 0;                                /* (the kits: once the screen is gone and nothing plays) */
+        if (cg_sl_write())
+            cg_say("ERRO AO SALVAR KIT");
+    }
     cg_isr_modes();
     cg_chord_apply();
     cg_theme_apply();
@@ -1007,15 +1215,19 @@ static void cg_frame(void)                                /* every frame (fa_inp
 }
 
 /* ------------------------------------------------------------ drawing --- */
+static int cg_drum_on(void)                               /* the kit's screen is up (a while after a hit or a turn) */
+{
+    return cg_padmode == 1u && cg_drum_until && (int32_t)(fm1_ms - cg_drum_until) < 0;
+}
 static int cg_pop(void)                                   /* a screen of ours covers the page */
 {
     if (!cg_on)
         return 0;
     if (cg_scr)
         return 1;
-    if (cg_padmode == 1u && cg_drum_until && (int32_t)(fm1_ms - cg_drum_until) < 0)
+    if (cg_drum_on())
         return 1;
-    return cg_in_setlist() && cg_sl_view;
+    return (cg_in_setlist() && cg_sl_view) || cg_lib >= 0;
 }
 /* 2.6.10's pattern: a title, the big value (K7), four cards in the knobs' order (K2..K5), a line of keys */
 static const aafont_t *cg_fit(const char *t, int32_t w)   /* the largest face the text fits in */
@@ -1150,26 +1362,49 @@ static void cg_draw_chord(void)
     fa_pc_text(120, 178, &AF_X, cg_ch_type < 2u ? "CAMPO: cada tecla, o acorde do tom" : "cada tecla, o mesmo tipo de acorde",
                FA_DIM, FA_POP);
 }
+static void cg_fmt_sig(char *d, int32_t x)              /* +3, 0, -3 */
+{
+    if (x > 0) {
+        d[0] = '+';
+        fmt_int(d + 1, x);
+    } else
+        fmt_int(d, x);
+}
 static void cg_draw_drum(void)
 {
-    static const char *const L[4] = {"AFINA\xC7\xC3O", "DECAY", "TIMBRE", "VOLUME"};
-    char b[4][6];
+    static const char *const L0[4] = {"AFINA\xC7\xC3O", "DECAY", "TIMBRE", "VOLUME"};
+    static const char *const L1[4] = {"REVERB", "DELAY", "DRIVE", "DISTOR\xC7\xC3O"};
+    char b[4][6], t[40];
     const char *v[4];
-    uint32_t p = cg_drum_last < 16u ? cg_drum_last : 9u, ln = cg_lane_of_pad(p), i;
-    cg_frame_t("BATERIA", CG_KIT_NAME[cg_kit & 3u], 1);
-    fa_pc_text(120, 52, cg_fit(CG_PIECE[p], 220) == &AF_N ? &AF_N : &AF_M, CG_PIECE[p], FA_OR, FA_POP);
-    for (i = 0; i < 4u; i++) {
-        int32_t x = i < 3u ? cg_drum_ofs[ln][i] : trk[CG_DRUM_TRK].p[P_LN0 + ln] * 100 / 127;
-        if (i < 3u && x > 0) {
-            b[i][0] = '+';
-            fmt_int(b[i] + 1, x);
-        } else
-            fmt_int(b[i], x);
-        v[i] = b[i];
+    uint32_t p = cg_drum_last < 16u ? cg_drum_last : 9u, i;
+    const cg_kit_t *k = cg_kit_cur();
+    const cg_kpad_t *pd = &k->pad[p];
+    const char *nm = cg_page ? CG_KITDEF[cg_kit % CG_KITS].name : cg_pad_name(p);
+    cg_frame_t("BATERIA", cg_page ? "KIT" : CG_KITDEF[cg_kit % CG_KITS].name, 1);
+    fa_pc_text(120, 48, cg_fit(nm, 220) == &AF_N ? &AF_L : cg_fit(nm, 220), nm, FA_OR, FA_POP);
+    if (cg_page) {
+        str_cpy(t, "kit ", 40);
+        fmt_int(t + 4, (int32_t)cg_kit + 1);
+        str_cpy(t + str_len(t), " de 16 \xB7 efeitos do kit", 40 - str_len(t));
+        fmt_int(b[0], k->rev);
+        fmt_int(b[1], k->dly);
+        fmt_int(b[2], k->drv);
+        fmt_int(b[3], k->dist);
+    } else {
+        str_cpy(t, "pad ", 40);
+        fmt_int(t + 4, (int32_t)p + 1);
+        str_cpy(t + str_len(t), " \xB7 K7 troca a pe\xE7" "a", 40 - str_len(t));
+        cg_fmt_sig(b[0], pd->tune);
+        cg_fmt_sig(b[1], pd->dec);
+        cg_fmt_sig(b[2], pd->tone);
+        fmt_int(b[3], pd->lvl * 100 / 127);
     }
-    cg_cards(110, L, v, -1);
-    cg_hint2("K7 KIT", "PE\xC7" "A: A \xDALTIMA");
-    fa_pc_text(120, 178, &AF_X, cg_kit_keys ? "o kit tamb\xE9m nas teclas" : "as teclas seguem no preset", FA_DIM, FA_POP);
+    fa_pc_text(120, 88, &AF_S, t, FA_MU, FA_POP);
+    for (i = 0; i < 4u; i++)
+        v[i] = b[i];
+    cg_cards(110, cg_page ? L1 : L0, v, -1);
+    cg_hint2(cg_page ? "K7 KIT" : "K7 PE\xC7" "A", cg_page ? "< > P\xC1GINA 2/2" : "< > P\xC1GINA 1/2");
+    fa_pc_text(120, 178, &AF_X, cg_kit_keys ? "o kit tamb\xE9m nas teclas" : "toque um pad para editar ele", FA_DIM, FA_POP);
 }
 static const char *const CG_FX_NAME[16] = {"REP 1/8", "REP 1/16", "REP 1/32", "STUTTER", "F. GRAVE", "F. AGUDO",
                                            "FLANGER", "PHASER", "REVERSE", "TAPE STOP", "FREEZE", "GATE", "OITAVA +",
@@ -1195,35 +1430,43 @@ static void cg_draw_fx(void)
 }
 static void cg_draw_pads(void)
 {
-    static const char *const L[4] = {"PRESETS", "BATERIA", "SETLIST", "KIT NAS TECLAS"};
-    static const uint32_t C[4] = {0xF0E8D8u, 0xC2604Cu, 0x9888A8u, 0xD4848Cu};
+    static const char *const L[5] = {"PRESETS", "BATERIA", "SETLIST", "SONS", "KIT NAS TECLAS"};
+    static const uint32_t C[5] = {0xF0E8D8u, 0xC2604Cu, 0x9888A8u, 0x7FA7C9u, 0xD4848Cu};
     uint32_t i;
     cg_frame_t("PADS", "toque um pad", 0);
-    for (i = 0; i < 4u; i++) {
-        int32_t y = 46 + (int32_t)i * 34;
-        int sel = i < 3u ? cg_padmode == i : 0;
+    for (i = 0; i < 5u; i++) {
+        int32_t y = 40 + (int32_t)i * 29;
+        int sel = i < 4u ? cg_padmode == i : 0;
         uint16_t c = FA_RGB((C[i] >> 16) & 255u, (C[i] >> 8) & 255u, C[i] & 255u);
-        cv_rect(16, y, 208, 30, sel ? FA_OR : FA_PAN);
+        cv_rect(16, y, 208, 26, sel ? FA_OR : FA_PAN);
         if (sel)
-            cv_rect(19, y + 3, 202, 24, FA_PAN);
-        cv_rect(26, y + 8, 14, 14, c);
-        fa_pl_text(50, y + 9, &AF_M, L[i], FA_CR, FA_PAN);
-        if (i == 3u)
-            cv_text_r(214, y + 11 - fa_cap_y(&AF_S), &AF_S, cg_kit_keys ? "ON" : "OFF", cg_kit_keys ? FA_OR : FA_MU, FA_PAN);
+            cv_rect(19, y + 3, 202, 20, FA_PAN);
+        cv_rect(26, y + 6, 14, 14, c);
+        fa_pl_text(50, y + 7, &AF_M, L[i], FA_CR, FA_PAN);
+        if (i == 4u)
+            cv_text_r(214, y + 9 - fa_cap_y(&AF_S), &AF_S, cg_kit_keys ? "ON" : "OFF", cg_kit_keys ? FA_OR : FA_MU, FA_PAN);
         else {
             char b[8] = "pad ";
             b[4] = (char)('1' + i);
             b[5] = 0;
-            cv_text_r(214, y + 11 - fa_cap_y(&AF_S), &AF_S, b, FA_MU, FA_PAN);
+            cv_text_r(214, y + 9 - fa_cap_y(&AF_S), &AF_S, b, FA_MU, FA_PAN);
         }
     }
-    cg_hint("PADS 1 A 4 \xB7 SOLTE PATCH");
+    cg_hint("PADS 1 A 5 \xB7 SOLTE PATCH");
 }
 static void cg_name_of(char *d, uint32_t k)
 {
     fa_slot_num(d, k);
     d[3] = ' ';
     str_cpy(d + 4, ENGINES[ENGI_FMINI]->presets[k].name, 13);
+}
+static void cg_song_snd(char *d, const cg_song_t *s)     /* a song's sound, as shown */
+{
+    if (s->used & 2u) {
+        str_cpy(d, "SONS ", 24);
+        str_cpy(d + 5, cg_lib_name(s->slot), 19);
+    } else
+        cg_name_of(d, s->slot);
 }
 static void cg_draw_save(void)
 {
@@ -1310,7 +1553,7 @@ static void cg_draw_slist(void)
             fa_pl_text(12, 92, &AF_L, b, FA_OR, FA_BGF);
             fa_pl_text(16 + text_w(&AF_L, b), 104, &AF_S, "BPM", FA_MU, FA_BGF);
         }
-        cg_name_of(b, s->slot);
+        cg_song_snd(b, s);
         cv_text_r(228, 104 - fa_cap_y(&AF_S), &AF_S, b, FA_MU, FA_BGF);
         if (s->note[0])
             fa_pl_text(12, 128, &AF_S, s->note, FA_CR, FA_BGF);
@@ -1366,7 +1609,7 @@ static void cg_draw_sledit(void)
             }
         }
     }
-    cg_name_of(b, cg_sl_tmp.slot);
+    cg_song_snd(b, &cg_sl_tmp);
     cg_line(88, "SOM", b, cg_row == 1u);
     if (cg_sl_tmp.bpm)
         fmt_int(b, cg_sl_tmp.bpm);
@@ -1395,10 +1638,12 @@ static void cg_draw(void)                                 /* fa_scene: our scree
     case CG_SET: cg_draw_set(); break;
     case CG_SLEDIT: cg_draw_sledit(); break;
     default:
-        if (cg_padmode == 1u && cg_drum_until && (int32_t)(fm1_ms - cg_drum_until) < 0)
+        if (cg_drum_on())
             cg_draw_drum();
         else if (cg_in_setlist() && cg_sl_view)
             cg_draw_slist();
+        else if (cg_lib >= 0)
+            cg_draw_sons();
         break;
     }
 }
@@ -1429,11 +1674,13 @@ static uint32_t cg_sig(void)                              /* fa_signature: what 
     h = (h ^ cg_page ^ (uint32_t)cg_draft.ok << 4) * 16777619u;
     if (cg_padmode == 1u)
         h = (h ^ cg_drum_seq ^ (uint32_t)cg_kit << 16 ^ (uint32_t)(cg_drum_until != 0u) << 18) * 16777619u;
-    if (cg_drum_last < 16u) {
-        uint32_t ln = cg_lane_of_pad(cg_drum_last);
-        h = (h ^ (uint8_t)cg_drum_ofs[ln][0] ^ (uint32_t)(uint8_t)cg_drum_ofs[ln][1] << 8 ^
-             (uint32_t)(uint8_t)cg_drum_ofs[ln][2] << 16 ^ (uint32_t)trk[CG_DRUM_TRK].p[P_LN0 + ln] << 24) * 16777619u;
+    if (cg_padmode == 1u && cg_sl_loaded) {                /* the kit's pads and effects */
+        b = (const uint8_t *)cg_kit_cur();
+        for (i = 0; i < sizeof(cg_kit_t); i++)
+            h = (h ^ b[i]) * 16777619u;
+        h = (h ^ cg_drum_last) * 16777619u;
     }
+    h = (h ^ cg_sons_sig() ^ (uint32_t)cg_padmode << 3 ^ (uint32_t)(cg_lib + 1) << 7) * 16777619u;
     if (cg_in_setlist()) {
         h = (h ^ cg_sl_n ^ (uint32_t)cg_sl_cur << 4 ^ (uint32_t)cg_sl_view << 12) * 16777619u;
         if (cg_sl_loaded) {
@@ -1475,9 +1722,13 @@ static int cg_pads(void)
     if (!cg_on)
         return 0;
     if (cg_scr == CG_PADS) {
-        static const uint32_t C[4] = {0xF0E8D8u, 0xC2604Cu, 0x9888A8u, 0xD4848Cu};
+        static const uint32_t C[5] = {0xF0E8D8u, 0xC2604Cu, 0x9888A8u, 0x7FA7C9u, 0xD4848Cu};
         for (p = 0; p < SMK_NPAD; p++)
-            fa_pad(p, p < 4u ? C[p] : 0u, p < 4u ? ((p < 3u && cg_padmode == p) || (p == 3u && cg_kit_keys) ? 256u : 48u) : 0u);
+            fa_pad(p, p < 5u ? C[p] : 0u, p < 5u ? ((p < 4u && cg_padmode == p) || (p == 4u && cg_kit_keys) ? 256u : 48u) : 0u);
+        return 1;
+    }
+    if (cg_padmode == 3u) {                               /* 2.7: SONS */
+        cg_lib_leds();
         return 1;
     }
     if (cg_pad_isr == 2u) {                               /* the effects: their groups' colours, held ones bright */

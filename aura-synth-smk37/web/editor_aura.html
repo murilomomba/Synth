@@ -318,7 +318,7 @@ const rv = (a, i) => (a[i] | (a[i + 1] << 7)) - 8192;
 const cstr = (a, i) => { let s = ""; while (i < a.length && a[i]) s += String.fromCharCode(a[i++]); return [s, i + 1]; };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* the newest firmware this page knows: keep it equal to the firmware version in firmware/src/core.h (the device reports its own, tag 0x49) */
-const FW_LATEST = [2, 6, 10], FW_LATEST_TXT = "2.6.10";
+const FW_LATEST = [2, 7, 0], FW_LATEST_TXT = "2.7.0";
 document.getElementById("dlfw").href = "https://ledixplugins.com.br/firmware/aura-keys/aura-keys-" + FW_LATEST_TXT + "-smk37.fwsc";   /* the header's download: the newest firmware on the site */
 
 const dev = { access: null, inp: null, out: null, waiter: null, chain: Promise.resolve(), open: false };

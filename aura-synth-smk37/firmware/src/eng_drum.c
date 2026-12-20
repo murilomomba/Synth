@@ -69,9 +69,15 @@ ENG_MEM_FITS("DRUM", sizeof(drum_lane_t) * DV_NLANE);
  * track (ui.c load_begin) and a project load (project_restore_runtime) clear it, power-off too */
 static uint8_t drum_mute[NPART];
 #if FELUCCA_FMINI_ONLY
-/* Murilo's build: the kit on the pads (track 2) edits the piece last struck: per lane its tune (semitones), decay and tone
- * moved from the kit's (0: as the kit has it); kept in the settings (fmini_app.c coringao.c) */
+/* Murilo's build (2.7): the kit on the pads (track 2), pad by pad. The UI (coringao.c cg_kit_sync) puts the kit's 16 pads
+ * here: each pad's piece (a GM note), its tune (semitones), decay and tone moved from the kit's, its level. A hit latches
+ * its pad's moves into its lane (cg_drum_ofs) for drum_render; a note no pad has (the keys, MIDI) plays the first pad
+ * with that note, or the piece as the kit has it */
 static int8_t cg_drum_ofs[NLANE][3];
+static uint8_t cg_pad_note[16] = {49, 51, 53, 52, 50, 48, 47, 43, 36, 38, 42, 46, 36, 38, 44, 37};
+static int8_t cg_pad_ofs[16][3];
+static uint8_t cg_pad_lvl[16] = {127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127};
+static volatile uint8_t cg_hit_pad = 0xFF;                /* the pad being struck now (seq.c cg_pad_event), 0xFF none */
 #endif
 
 /* 1..3 named as the kit they play: aliases, never shown or offered (EDITOR_PROTOCOL.md: retired values) */
@@ -233,6 +239,16 @@ static void drum_note_on(track_t *t, voice_t *v)
         L->role = (uint8_t)role;
     }
     L->st = (int8_t)st;
+#if FELUCCA_FMINI_ONLY
+    if (t == &trk[1]) {                                  /* (Murilo's build: the pad's own moves into the lane) */
+        uint32_t pd = cg_hit_pad, q;
+        if (pd >= 16u || cg_pad_note[pd] != v->note)
+            for (pd = 0; pd < 16u && cg_pad_note[pd] != v->note; pd++)
+                ;
+        for (q = 0; q < 3u; q++)
+            cg_drum_ofs[lane][q] = pd < 16u ? cg_pad_ofs[pd][q] : 0;
+    }
+#endif
     L->owner = (uint8_t)(i + 1u);                        /* (its last voice, if another, ends: drum_amp) */
     v->s[0] = (int32_t)lane;
     v->env_out = v->vel * 258;                           /* the hit starts at its level (no ramp from 0) */

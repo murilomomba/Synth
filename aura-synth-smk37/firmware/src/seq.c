@@ -866,9 +866,7 @@ static volatile uint8_t cg_pad_isr, cg_kb_route, cg_fx_latch, cg_fx_clear;
 static volatile uint8_t cg_drum_last = 0xFF;              /* the last pad struck in the kit (the UI edits its piece) */
 static volatile uint16_t cg_drum_seq;                     /* .. counts the hits (the UI sees a new one) */
 static volatile uint16_t cg_fx_held;                      /* the effect pads held (or latched), bit p = hardware pad p */
-/* the kit's pads (hardware pads 0..7 the top row): GM notes; GHOST is the snare at a third of the velocity */
-static const uint8_t CG_PAD_GM[16] = {48, 45, 41, 56, 39, 37, 38, 46,   36, 38, 42, 46, 36, 38, 42, 37};
-#define CG_PAD_GHOST 6u
+/* the kit's pads (hardware pads 0..7 the top row): eng_drum.c cg_pad_note / cg_pad_lvl, the kit's (2.7) */
 /* the effect pads: perform.c's effects (PF_*), and the slicer's */
 static const uint8_t CG_PAD_FX[16] = {PF_R8, PF_R16, PF_R32, CG_FX_STUT, PF_LPF, PF_HPF, PF_FLG, PF_PHS,
                                       PF_REV, PF_TAPE, PF_FRZ, CG_FX_GATE, PF_OUP, PF_ODN, PF_ETHR, PF_RTHR};
@@ -939,11 +937,14 @@ static int cg_pad_event(uint32_t p, uint32_t v)
     }
     if (cg_pad_isr == 1u) {
         track_t *t = &trk[CG_DRUM_TRK];
-        uint32_t n = CG_PAD_GM[p & 15u];
+        uint32_t n = cg_pad_note[p & 15u];
         if (v) {
-            if ((p & 15u) == CG_PAD_GHOST)
-                v = v / 3u + 1u;
+            v = v * cg_pad_lvl[p & 15u] / 127u;           /* the pad's level (a ghost note: a low one) */
+            if (!v)
+                v = 1;
+            cg_hit_pad = (uint8_t)(p & 15u);
             input_on(t, n, v);
+            cg_hit_pad = 0xFF;
             cg_drum_last = (uint8_t)(p & 15u);
             cg_drum_seq++;
         } else
