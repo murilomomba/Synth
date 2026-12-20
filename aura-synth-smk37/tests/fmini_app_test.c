@@ -8,6 +8,7 @@
 #include "../firmware/src/fmini_bank.c"
 #include "../firmware/src/fmini_app.c"
 #include <stdio.h>
+#include <string.h>
 extern int32_t midi_bend_target[NTRK];   /* (voice.c: the bend each part is moving to, Q8 semitones) */
 static void dump(const char *dir, int n)
 {
@@ -51,6 +52,243 @@ static void fturn(uint32_t role, int32_t d)
     fframe();
     host_ticks += 200000u;
 }
+
+/* ------------------------------------------------------------------ Murilo's build (coringao.c) ---
+ * the buttons as printed, the pads' modes, the metronome, the chords, the effects, the kit, the save flow, the setlist;
+ * renders OUT/fa_2xx.ppm of every new screen */
+#define CG_FAIL(...) do { printf(__VA_ARGS__); printf("\n"); return 1; } while (0)
+static void cg_redraw(const char *dir, int n) { cg_toast_until = 0; fa_msg_until = 0; fa_sig_prev = 0; ui.force = 1; fa_draw(); dump(dir, n); }
+static int coringao_tests(const char *dir)
+{
+    uint32_t i, k;
+    cg_on = 1;
+    fa_init();
+    fa_gl = 0; fa_sv = 0; fa_ar = 0; fa_sq = 0; fa_sc = 0; fmg_fx = 0; cg_scr = 0;
+    fm1_in.buttons = 0;
+    fframes(200);
+    /* PATCH: CTRL OSC MIX FILT F.ENV A.ENV, PRESET (settings over FILT), round */
+    fa_page = 0; fa_gl = 0;
+    for (i = 1; i <= 5u; i++) {
+        fpress(B_HOME);
+        if (fa_page != i || fa_gl) CG_FAIL("PATCH tap %u: page %u gl %u", (unsigned)i, (unsigned)fa_page, (unsigned)fa_gl);
+    }
+    fpress(B_HOME);
+    if (fa_page != 3u || fa_gl != 7u) CG_FAIL("PATCH after A.ENV: PRESET (page %u gl %u)", (unsigned)fa_page, (unsigned)fa_gl);
+    fpress(B_HOME);
+    if (fa_page != 0u || fa_gl) CG_FAIL("PATCH after PRESET: CTRL (page %u gl %u)", (unsigned)fa_page, (unsigned)fa_gl);
+    /* PATCH held: the pads' popup, pads 1..4 */
+    fm1_in.buttons |= 1u << panel.btn[B_HOME]; host_pressed |= 1u << panel.btn[B_HOME];
+    fframes(600);
+    if (cg_scr != CG_PADS) CG_FAIL("PATCH held: pads popup (%u)", (unsigned)cg_scr);
+    cg_redraw(dir, 210);
+    cg_pad_hits(1u << 1);
+    if (cg_padmode != 1u) CG_FAIL("pad 2: BATERIA");
+    cg_pad_hits(1u << 3);
+    if (!cg_kit_keys) CG_FAIL("pad 4: KIT NAS TECLAS");
+    fm1_in.buttons = 0; fframe(); fframe();
+    if (cg_scr) CG_FAIL("PATCH let go: popup closes");
+    fframe();
+    if (cg_pad_isr != 1u || cg_kb_route != CG_DRUM_TRK + 1u) CG_FAIL("kit: ISR modes (%u %u)", (unsigned)cg_pad_isr, (unsigned)cg_kb_route);
+    if (trk[CG_DRUM_TRK].eng_req != ENGI_DRUM || trk[CG_DRUM_TRK].p[P_MUTE]) CG_FAIL("track 2 is the kit, unmuted");
+    /* the kit: a pad plays its GM note on track 2, the screen shows the piece */
+    {   uint32_t seq0 = cg_drum_seq, on = 0;
+        cg_pad_event(9u, 100u);                           /* bottom row pad 2: CAIXA (38) */
+        for (k = 0; k < NVOICE; k++) on |= trk[CG_DRUM_TRK].v[k].active && trk[CG_DRUM_TRK].v[k].note == 38u;
+        if (!on || cg_drum_seq == seq0 || cg_drum_last != 9u) CG_FAIL("kit pad: snare on track 2");
+        fframe();
+        if (!cg_pop()) CG_FAIL("kit pad: its screen");
+        fturn(EN_K1, 3);                                  /* K2: the snare's tune */
+        if (cg_drum_ofs[DV_SNARE][0] != 3) CG_FAIL("kit: K2 tunes the snare (%d)", cg_drum_ofs[DV_SNARE][0]);
+        cg_redraw(dir, 202);
+        cg_pad_event(9u, 0u);
+    }
+    cg_kit_keys = 0; cg_padmode = 0; fframes(3200);
+    /* PARA: the TEMPO screen; taps 500 ms apart: 120 BPM; held: the metronome */
+    song.g[G_BPM] = 90;
+    fpress(B_EDIT);
+    if (cg_scr != CG_TEMPO) CG_FAIL("PARA tap: TEMPO (%u)", (unsigned)cg_scr);
+    for (i = 0; i < 4u; i++) { fframes(470); fpress(B_EDIT); }
+    if (song.g[G_BPM] < 118 || song.g[G_BPM] > 122) CG_FAIL("tap tempo: %d", song.g[G_BPM]);
+    cg_metro_on = 0;
+    fhold(B_EDIT);
+    if (!cg_metro_on) CG_FAIL("PARA held: metronome on");
+    cg_redraw(dir, 200);
+    /* the metronome: 4/4 at 120, sixteenths: a bar of 16 clicks, the first accented, every fourth a beat */
+    {   uint32_t kinds[16], n = 0, s0;
+        song.g[G_BPM] = 120; cg_meter = 2; cg_sub = 2; cg_acc = 1; cg_vis = 0; song.playing = 0;
+        cg_mt_pos = 0; cg_mt_i = 15;
+        s0 = cg_mt_seq;
+        for (i = 0; i < FS * 2u / CTL + 1u && n < 16u; i++) {
+            uint16_t q = cg_mt_seq;
+            metro_tick(CTL);
+            if (cg_mt_seq != q) kinds[n++] = cg_mt_kind;
+        }
+        if (n != 16u || cg_mt_seq - s0 != 16u) CG_FAIL("metronome: 16 clicks in a bar (%u)", (unsigned)n);
+        for (i = 0; i < 16u; i++)
+            if (kinds[i] != (i == 0u ? 2u : i % 4u ? 3u : 1u)) CG_FAIL("metronome: click %u kind %u", (unsigned)i, (unsigned)kinds[i]);
+        /* the count-in: 1 bar of 4/4, then PLAY */
+        cg_metro_on = 0; cg_sub = 0; transport_req = 0;
+        cg_cin_req = 1;
+        for (i = 0; i < FS * 3u / CTL && transport_req != 1u; i++) metro_tick(CTL);
+        if (transport_req != 1u) CG_FAIL("count-in: PLAY after a bar");
+        if ((double)i * CTL / FS < 1.9 || (double)i * CTL / FS > 2.1) CG_FAIL("count-in: 4 beats at 120 (%.2f s)", (double)i * CTL / FS);
+        transport_req = 0;
+    }
+    fpress(B_HOME);
+    /* CHORD: tap on / off; held: the screen; the field of G major on E: Em (E G B), BAIXO adds E an octave down */
+    cg_ch_on = 0;
+    fpress(B_ENV);
+    if (!cg_ch_on) CG_FAIL("CHORD tap: on");
+    fframe();
+    if (trk[0].p[P_CHRD] != CH_DIA3 || trk[0].p[P_VOICE] != V_POLY) CG_FAIL("chords: CAMPO, POLY");
+    {   uint8_t out[CHORD_MAX]; int32_t r; uint16_t m; uint32_t n;
+        cg_root = 7; cg_scale = 1; cg_ch_type = 0; cg_ch_pos = 0; cg_ch_bass = 0; cg_ch_oct = 0; fframe();
+        n = chord_make(&trk[0], 64, out, &r, &m);
+        if (n != 3u || out[0] != 64u || out[1] != 67u || out[2] != 71u) CG_FAIL("Em in G: %u notes %u %u %u", (unsigned)n, out[0], out[1], out[2]);
+        cg_ch_bass = 1; fframe();
+        n = chord_make(&trk[0], 64, out, &r, &m);
+        if (n != 4u || out[0] != 52u) CG_FAIL("BAIXO: E an octave down (%u, %u)", (unsigned)n, out[0]);
+        cg_ch_bass = 0; cg_ch_oct = 1; fframe();
+        n = chord_make(&trk[0], 64, out, &r, &m);
+        if (out[0] != 76u) CG_FAIL("OITAVA +1 (%u)", out[0]);
+        cg_ch_oct = 0; fframe();
+        n = chord_make(&trk[0], 60, out, &r, &m);
+        chord_last[0].root = (uint8_t)r; chord_last[0].n = (uint8_t)n; chord_last[0].mask = m;
+        for (k = 0; k < n; k++) chord_last[0].note[k] = out[k];
+    }
+    fhold(B_ENV);
+    if (cg_scr != CG_CHORD || cg_row != 2u) CG_FAIL("CHORD held: its screen on TIPO");
+    cg_redraw(dir, 201);
+    fpress(B_SCL);
+    if (cg_scr) CG_FAIL("SCALE on the chords' screen: closes");
+    fpress(B_SCL);
+    if (cg_scr != CG_CHORD || cg_row) CG_FAIL("SCALE: the chords' screen on TOM");
+    fturn(EN_ALGO, 2);
+    if (cg_root != 9u) CG_FAIL("TOM: G + 2 = A (%u)", (unsigned)cg_root);
+    cg_root = 7;
+    fpress(B_SCL);
+    fpress(B_ENV);
+    if (cg_ch_on) CG_FAIL("CHORD tap: off");
+    fframe();
+    if (trk[0].p[P_CHRD] != CH_OFF) CG_FAIL("chords off");
+    /* NOTE REPEAT held: the effects on the pads; a pad holds its effect; STUTTER is the slicer, put back after */
+    fm1_in.buttons |= 1u << panel.btn[B_LFO]; host_pressed |= 1u << panel.btn[B_LFO];
+    fframe(); fframe();
+    if (cg_scr != CG_FXMAP || cg_pad_isr != 2u) CG_FAIL("NOTE REPEAT held: effects (%u %u)", (unsigned)cg_scr, (unsigned)cg_pad_isr);
+    cg_pad_event(1u, 90u);
+    if (!(perf_held & PF_BIT(PF_R16))) CG_FAIL("pad 2: REP 1/16 held");
+    {   int16_t sl = trk[0].p[P_SLCR];
+        cg_pad_event(3u, 90u);
+        if (trk[0].p[P_SLCR] != SL_STUT) CG_FAIL("pad 4: STUTTER");
+        cg_redraw(dir, 211);
+        cg_pad_event(3u, 0u);
+        if (trk[0].p[P_SLCR] != sl) CG_FAIL("STUTTER let go: the slicer as it was");
+    }
+    cg_pad_event(1u, 0u);
+    if (perf_held & PF_BIT(PF_R16)) CG_FAIL("pad 2 let go: REP 1/16 ends");
+    cg_pad_hits(1u);
+    fframes(600);
+    fm1_in.buttons = 0; fframe(); fframe();
+    if (cg_scr || cg_fx_lock) CG_FAIL("NOTE REPEAT let go: back (%u %u)", (unsigned)cg_scr, (unsigned)cg_fx_lock);
+    fpress(B_LFO);
+    if (!cg_fx_lock || cg_scr != CG_FXMAP) CG_FAIL("NOTE REPEAT tap: locked");
+    fframe();
+    if (cg_pad_isr != 2u) CG_FAIL("locked: the pads are effects");
+    fpress(B_LFO);
+    if (cg_fx_lock || cg_scr) CG_FAIL("NOTE REPEAT tap again: unlocked");
+    fframe(); metro_tick(CTL);
+    if (cg_pad_isr) CG_FAIL("unlocked: pads back");
+    /* the save flow: a factory preset edited shows the dot; a change asks; DESCARTAR goes on */
+    cg_load_slot(5); fframes(100);
+    if (cg_dirty) CG_FAIL("a preset as loaded: no dot");
+    fa_page = 3; fmg_force_page = 3; fmg_knob(0, 4); fframes(50);
+    if (!cg_dirty) CG_FAIL("a knob turned: the dot");
+    cg_redraw(dir, 212);
+    fa_preset(1);
+    if (cg_scr != CG_ASK || cg_goto != 6 || fa_cur_slot() != 5u) CG_FAIL("a change with the dot: the question (%u %d)", (unsigned)cg_scr, cg_goto);
+    if (cg_pick != 1u) CG_FAIL("factory: CÓPIA chosen first");
+    cg_redraw(dir, 203);
+    cg_pick = 2; fpress(B_SAVE);
+    if (cg_scr || fa_cur_slot() != 6u) CG_FAIL("DESCARTAR: on to 006 (%u %u)", (unsigned)cg_scr, (unsigned)fa_cur_slot());
+    fframes(100);
+    if (cg_dirty) CG_FAIL("006 loaded: clean");
+    /* BT: SALVAR / CÓPIA / NOME; a factory preset copies, with "2" */
+    {   uint32_t n0 = fb_count();
+        char want[16];
+        cg_copy_name(want, ENGINES[ENGI_FMINI]->presets[6].name);
+        fmg_knob(0, 3); fframes(50);
+        fpress(B_SAVE);
+        if (cg_scr != CG_SAVE || cg_pick != 1u) CG_FAIL("BT: save options, CÓPIA on a factory preset");
+        cg_redraw(dir, 204);
+        cg_pick = 0; fpress(B_SAVE);
+        if (cg_scr != CG_SAVE) CG_FAIL("SALVAR on a factory preset: refused");
+        cg_pick = 1; fpress(B_SAVE);
+        if (cg_scr || fb_count() != n0 + 1u || fa_cur_slot() != n0) CG_FAIL("CÓPIA: a new preset (%u -> %u, on %u)", (unsigned)n0, (unsigned)fb_count(), (unsigned)fa_cur_slot());
+        if (strcmp(ENGINES[ENGI_FMINI]->presets[n0].name, want)) CG_FAIL("CÓPIA's name: '%s' not '%s'", ENGINES[ENGI_FMINI]->presets[n0].name, want);
+        fframes(100);
+        if (cg_dirty) CG_FAIL("copied: clean");
+        /* a user preset: SALVAR writes over it, no new slot */
+        fmg_knob(1, 2); fframes(50);
+        fpress(B_SAVE);
+        if (cg_pick != 0u) CG_FAIL("user preset: SALVAR chosen first");
+        fpress(B_SAVE);
+        if (cg_scr || fb_count() != n0 + 1u || cg_dirty) CG_FAIL("SALVAR: written over");
+        /* MEMÓRIA CHEIA: a copy with 200 presets asks which user preset to write over */
+        fa_save_slot(FMINI_NSLOT - 1u, "LAST");
+        if (fb_count() != FMINI_NSLOT) CG_FAIL("200 presets");
+        fpress(B_SAVE); cg_pick = 1; fpress(B_SAVE);
+        if (cg_scr != CG_FULL || cg_full_slot != FMINI_NFACTORY) CG_FAIL("full: its question (%u)", (unsigned)cg_scr);
+        cg_redraw(dir, 205);
+        fturn(EN_ALGO, 1);
+        if (cg_full_slot != FMINI_NFACTORY + 1u) CG_FAIL("full: K7 picks");
+        fpress(B_SAVE);
+        if (cg_scr || fa_cur_slot() != FMINI_NFACTORY + 1u) CG_FAIL("full: written over 029");
+    }
+    /* the setlist: a song edited (BT held), saved, played by its pad; < / > the songs; no question in it */
+    cg_padmode = 2; cg_sl_read(); fframe();
+    memset(&cg_sl.s, 0, sizeof cg_sl.s);
+    cg_sl_cur = 0;
+    fhold(B_SAVE);
+    if (cg_scr != CG_SLEDIT) CG_FAIL("BT held in the setlist: edit (%u)", (unsigned)cg_scr);
+    memset(cg_sl_tmp.name, 0, 16); str_cpy(cg_sl_tmp.name, "VAMOS FUGIR", 16);
+    str_cpy(cg_sl_tmp.note, "TOM F#M", 16);
+    cg_sl_tmp.slot = 3; cg_sl_tmp.bpm = 136;
+    cg_redraw(dir, 207);
+    fpress(B_SAVE);
+    if (cg_scr || !cg_song(0)->used || cg_song(0)->bpm != 136) CG_FAIL("BT: the song saved");
+    cg_sl_cur = 1; fhold(B_SAVE);
+    memset(cg_sl_tmp.name, 0, 16); str_cpy(cg_sl_tmp.name, "MEU ERRO", 16); cg_sl_tmp.slot = 4; cg_sl_tmp.bpm = 126;
+    fpress(B_SAVE);
+    fmg_knob(0, 3); fframes(50);
+    cg_pad_hits(1u);
+    if (fa_cur_slot() != 3u || song.g[G_BPM] != 136 || cg_scr) CG_FAIL("pad 1: song 1 (%u, %d BPM)", (unsigned)fa_cur_slot(), song.g[G_BPM]);
+    cg_lr(1);
+    if (fa_cur_slot() != 4u || song.g[G_BPM] != 126) CG_FAIL("> : song 2");
+    cg_lr(1);
+    if (fa_cur_slot() != 3u) CG_FAIL("> past the last: the first");
+    fframe();
+    if (fa_pal_theme != 1u) CG_FAIL("setlist: PALCO");
+    cg_redraw(dir, 206);
+    cg_padmode = 0; fframe();
+    if (fa_pal_theme != cg_theme) CG_FAIL("out of the setlist: the theme");
+    /* GLOBE > CORINGÃO: the settings; TEMA PALCO */
+    fa_gl = 1; fa_gl_row = FA_GL_CG; fturn(EN_ALGO, 1);
+    if (cg_scr != CG_SET) CG_FAIL("GLOBE > CORINGÃO");
+    cg_redraw(dir, 208);
+    fturn(EN_ALGO, 1);
+    if (cg_theme != 1u) CG_FAIL("TEMA: PALCO");
+    fpress(B_GLO);
+    fa_gl = 0; fframe();
+    fa_page = 3; cg_redraw(dir, 209);
+    fa_gl = 1; fa_gl_row = 0; cg_redraw(dir, 213);
+    fa_gl = 0;
+    cg_theme = 0; fframe();
+    fa_gl = 1; fa_gl_row = FA_GL_CG; cg_redraw(dir, 214);
+    fa_gl = 0; cg_scr = 0;
+    printf("coringao: buttons, pads, kit, tempo, metronome, count-in, chords, effects, save, setlist, settings ok\n");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     int pg;
@@ -58,6 +296,7 @@ int main(int argc, char **argv)
     { uint32_t gi; for (gi = 0; gi < G_COUNT; gi++) song.g[gi] = GP[gi].def; }   /* main.c's power-on globals */
     fb_names_init();                                  /* the RAM presets (main.c: fmini_init, fb_boot) */
     fa_init();
+    cg_on = 0;                                        /* (Murilo's build: AURA Keys' own buttons first; coringao_test below) */
     for (pg = 0; pg < 7; pg++) {
         fa_page = (uint8_t)pg;
         fmg_cur[pg] = pg == 1 ? 5 : 1;
@@ -970,7 +1209,9 @@ int main(int argc, char **argv)
         fturn(EN_SELECT, 1);
         if (fa_gl_row != 5) { printf("support row\n"); return 1; }
         fturn(EN_SELECT, 1); fturn(EN_SELECT, 1);
-        if (fa_gl_row != 0) { printf("GLOBAL wraps at 7 (%d)\n", fa_gl_row); return 1; }
+        if (fa_gl_row != FA_GL_CG) { printf("CORINGAO row last (%d)\n", fa_gl_row); return 1; }   /* (Murilo's build) */
+        fturn(EN_SELECT, 1);
+        if (fa_gl_row != 0) { printf("GLOBAL wraps at 8 (%d)\n", fa_gl_row); return 1; }
         fa_gl = 1; fa_gl_row = 4; fturn(EN_ALGO, 1);
         if (fa_gl != 8 || fa_fr_yes) { printf("factory reset question opens on NO (%d)\n", fa_gl); return 1; }
         fturn(EN_ALGO, 1);
@@ -1560,5 +1801,7 @@ int main(int argc, char **argv)
         if (!fm1_led_idle_on()) { printf("idle: not back after 60 s with no input\n"); bad0++; }
         if (bad0) return 1;
     }
+    if (coringao_tests(dir))
+        return 1;
     return 0;
 }

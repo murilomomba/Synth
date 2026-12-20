@@ -19,27 +19,60 @@
  * Included by felucca.c before main.c. */
 #if FELUCCA_FMINI_ONLY
 #define FA_RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
-#define FA_OR FA_RGB(0xC2, 0x60, 0x4C)                   /* AURA amber: what is selected or on (tab, ring, switch, segment) */
-#define FA_WH FA_RGB(0xF0, 0xE8, 0xD8)                   /* white: values, names */
+/* Murilo's build: two themes, GLOBE > TEMA (cg_theme): MUM (ink, terracotta, cream) and PALCO (pure black, light
+ * terracotta, white: more contrast under stage lights). The colours are read from fa_pal[] (RAM, 18 entries) */
+enum { FAC_OR, FAC_WH, FAC_BGF, FAC_PAN, FAC_POP, FAC_EDGE, FAC_TRK, FAC_TRKP, FAC_FILL, FAC_INK, FAC_MU, FAC_DIM, FAC_SEP,
+       FAC_RED, FAC_BLUE, FAC_BOX, FAC_LINE, FAC_RULE, FAC_N };
+static const uint16_t FA_THEMES[2][FAC_N] = {
+    {FA_RGB(0xC2, 0x60, 0x4C), FA_RGB(0xF0, 0xE8, 0xD8), FA_RGB(0x14, 0x10, 0x0D), FA_RGB(0x2A, 0x22, 0x1C),
+     FA_RGB(0x20, 0x1A, 0x15), FA_RGB(0x3E, 0x33, 0x2A), FA_RGB(0x38, 0x2E, 0x26), FA_RGB(0x4A, 0x3E, 0x34),
+     FA_RGB(0x5E, 0x34, 0x2A), FA_RGB(0xF0, 0xE8, 0xD8), FA_RGB(0xA8, 0x98, 0x84), FA_RGB(0x7A, 0x6B, 0x59),
+     FA_RGB(0x26, 0x1E, 0x19), FA_RGB(0xD4, 0x84, 0x8C), FA_RGB(0x98, 0x88, 0xA8), FA_RGB(0x10, 0x0C, 0x0A),
+     FA_RGB(0x3E, 0x33, 0x2A), FA_RGB(0x52, 0x45, 0x3A)},          /* MUM */
+    {FA_RGB(0xFF, 0x8A, 0x6B), FA_RGB(0xFF, 0xFF, 0xFF), FA_RGB(0x00, 0x00, 0x00), FA_RGB(0x1C, 0x18, 0x15),
+     FA_RGB(0x0E, 0x0B, 0x09), FA_RGB(0x4A, 0x40, 0x38), FA_RGB(0x38, 0x30, 0x2A), FA_RGB(0x4A, 0x40, 0x38),
+     FA_RGB(0x6E, 0x34, 0x26), FA_RGB(0x00, 0x00, 0x00), FA_RGB(0xD8, 0xD0, 0xC4), FA_RGB(0xA0, 0x94, 0x86),
+     FA_RGB(0x30, 0x2A, 0x26), FA_RGB(0xFF, 0x9A, 0xA4), FA_RGB(0xC0, 0xB0, 0xD8), FA_RGB(0x00, 0x00, 0x00),
+     FA_RGB(0x4A, 0x40, 0x38), FA_RGB(0x66, 0x5A, 0x50)},          /* PALCO */
+};
+static uint16_t fa_pal[FAC_N] = {                       /* (MUM until the settings are read) */
+    FA_RGB(0xC2, 0x60, 0x4C), FA_RGB(0xF0, 0xE8, 0xD8), FA_RGB(0x14, 0x10, 0x0D), FA_RGB(0x2A, 0x22, 0x1C),
+    FA_RGB(0x20, 0x1A, 0x15), FA_RGB(0x3E, 0x33, 0x2A), FA_RGB(0x38, 0x2E, 0x26), FA_RGB(0x4A, 0x3E, 0x34),
+    FA_RGB(0x5E, 0x34, 0x2A), FA_RGB(0xF0, 0xE8, 0xD8), FA_RGB(0xA8, 0x98, 0x84), FA_RGB(0x7A, 0x6B, 0x59),
+    FA_RGB(0x26, 0x1E, 0x19), FA_RGB(0xD4, 0x84, 0x8C), FA_RGB(0x98, 0x88, 0xA8), FA_RGB(0x10, 0x0C, 0x0A),
+    FA_RGB(0x3E, 0x33, 0x2A), FA_RGB(0x52, 0x45, 0x3A)};
+static uint8_t fa_pal_theme;                             /* the theme fa_pal holds: 0 MUM, 1 PALCO */
+static void fa_pal_set(uint32_t th)
+{
+    uint32_t i;
+    th &= 1u;
+    if (fa_pal_theme == th)
+        return;
+    for (i = 0; i < FAC_N; i++)
+        fa_pal[i] = FA_THEMES[th][i];
+    fa_pal_theme = (uint8_t)th;
+}
+#define FA_OR (fa_pal[FAC_OR])                            /* the accent: what is selected or on (tab, ring, switch, segment) */
+#define FA_WH (fa_pal[FAC_WH])                            /* values, names */
 #define FA_CY FA_WH                                      /* (the knobs' values: white now) */
-#define FA_BGF FA_RGB(0x14, 0x10, 0x0D)                  /* the screen's background */
-#define FA_PAN FA_RGB(0x2A, 0x22, 0x1C)                  /* a panel: the tab bar, a group of switches, a graph */
-#define FA_POP FA_RGB(0x20, 0x1A, 0x15)                  /* a pop-up's background */
+#define FA_BGF (fa_pal[FAC_BGF])                          /* the screen's background */
+#define FA_PAN (fa_pal[FAC_PAN])                          /* a panel: the tab bar, a group of switches, a graph */
+#define FA_POP (fa_pal[FAC_POP])                          /* a pop-up's background */
 #define FA_CARD FA_PAN                                   /* a control's card (the pop-ups' knobs) */
-#define FA_EDGE FA_RGB(0x3E, 0x33, 0x2A)                 /* a card's edge */
-#define FA_TRK FA_RGB(0x38, 0x2E, 0x26)                  /* a ring's track, a switch when off */
-#define FA_TRKP FA_RGB(0x4A, 0x3E, 0x34)                 /* the same on a panel */
-#define FA_FILL FA_RGB(0x5E, 0x34, 0x2A)                 /* under a curve (amber over a panel) */
-#define FA_INK FA_RGB(0xF0, 0xE8, 0xD8)                  /* text on amber */
+#define FA_EDGE (fa_pal[FAC_EDGE])                        /* a card's edge */
+#define FA_TRK (fa_pal[FAC_TRK])                          /* a ring's track, a switch when off */
+#define FA_TRKP (fa_pal[FAC_TRKP])                        /* the same on a panel */
+#define FA_FILL (fa_pal[FAC_FILL])                        /* under a curve */
+#define FA_INK (fa_pal[FAC_INK])                          /* text on the accent */
 #define FA_CR FA_WH                                      /* labels in the pop-ups */
-#define FA_MU FA_RGB(0xA8, 0x98, 0x84)                   /* grey text: labels not selected, hints */
-#define FA_DIM FA_RGB(0x7A, 0x6B, 0x59)                  /* a ring not selected, a dotted line */
-#define FA_SEP FA_RGB(0x26, 0x1E, 0x19)                  /* the foot's rule */
-#define FA_RED FA_RGB(0xD4, 0x84, 0x8C)
-#define FA_BLUE FA_RGB(0x98, 0x88, 0xA8)
-#define FA_BOX FA_RGB(0x10, 0x0C, 0x0A)
-#define FA_LINE FA_RGB(0x3E, 0x33, 0x2A)
-#define FA_RULE FA_RGB(0x52, 0x45, 0x3A)
+#define FA_MU (fa_pal[FAC_MU])                            /* grey text: labels not selected, hints */
+#define FA_DIM (fa_pal[FAC_DIM])                          /* a ring not selected, a dotted line */
+#define FA_SEP (fa_pal[FAC_SEP])                          /* the foot's rule */
+#define FA_RED (fa_pal[FAC_RED])
+#define FA_BLUE (fa_pal[FAC_BLUE])
+#define FA_BOX (fa_pal[FAC_BOX])
+#define FA_LINE (fa_pal[FAC_LINE])
+#define FA_RULE (fa_pal[FAC_RULE])
 #define FA_NPAGE 7u
 
 static uint8_t fa_page;                                  /* 0..6 */
@@ -69,6 +102,14 @@ static uint8_t fa_env_last;                              /* ENV: the page it ope
 static uint32_t fa_sig_prev = 0xFFFFFFFFu;
 
 static const char *const FA_TAB[FA_NPAGE] = {"CTRL", "OSC", "MIX", "FILT", "F.ENV", "A.ENV", "FX"};
+/* Murilo's build (coringao.c, included before fa_buttons): what the screen and the frame need of it */
+static int cg_pop(void);
+static void cg_draw(void);
+static void cg_draw_over(void);
+static uint32_t cg_sig(void);
+static uint8_t cg_dirty;
+static int cg_preset_hook(int32_t s);
+static uint8_t fa_track_preset_changed;                   /* fa_track_preset: a new preset came (coringao.c takes it) */
 
 /* ---------------------------------------------------------- colours --- */
 static uint16_t fa_mix(uint16_t a, uint16_t b, uint32_t t)   /* a + (b - a) * t / 256 per channel */
@@ -1086,17 +1127,18 @@ static uint32_t fa_sound_keys(void)
 #define FA_NCC (FA_NPG + FA_AR_N)                         /* .. and the ARP pop-up's six lines */
 static uint8_t fa_gl;                                     /* 0 closed, 1 the list, 2 MIDI CC, 3 ABOUT */
 #if BOARD_SMK37
-#define FA_GL_N 8u                                        /* GLOBAL's rows: the SMK-37 has PEDAL POLARITY (4) before FACTORY RESET */
+#define FA_GL_N 9u                                        /* GLOBAL's rows: the SMK-37 has PEDAL POLARITY (4) before FACTORY RESET */
 #define FA_GL_PED 4u
 #define FA_GL_FR 5u
 #define FA_GL_SUP 6u
 #define FA_GL_ABT 7u
 #else
-#define FA_GL_N 7u
+#define FA_GL_N 8u
 #define FA_GL_FR 4u
 #define FA_GL_SUP 5u
 #define FA_GL_ABT 6u
 #endif
+#define FA_GL_CG (FA_GL_N - 1u)                           /* Murilo's build: CORINGÃO (coringao.c's settings), the last row */
 static uint8_t fa_gl_row;                                 /* GLOBAL (fa_gl 1): 0 MIDI SETTINGS, 1 TUNING, 2 TRANSPOSE, 3 NOTE PRIORITY,
                                                            * 4 FACTORY RESET (fa_gl 8: its question), 5 SUPPORT, 6 ABOUT;
                                                            * MIDI SETTINGS (fa_gl 4): 0 MIDI IN, 1 CHANNEL, 2 MIDI CC, 3 CLOCK;
@@ -1623,7 +1665,12 @@ static void fa_gl_dialog(void)
     }
     if (fa_gl == 1u) {
         fa_frame("GLOBAL");
-        fa_line(62, "MIDI SETTINGS", ">", fa_gl_row == 0u);
+#if BOARD_SMK37
+#define GLY(r) (57 + 15 * (int32_t)(r))                   /* (Murilo's build: nine rows) */
+#else
+#define GLY(r) (62 + 17 * (int32_t)(r))
+#endif
+        fa_line(GLY(0), "MIDI SETTINGS", ">", fa_gl_row == 0u);
         {   char tn[12], tr[8];
             fmt_int(tn, fa_tune_hz);
             str_cpy(tn + str_len(tn), " HZ", 4);
@@ -1635,16 +1682,17 @@ static void fa_gl_dialog(void)
                 fmt_int(tr + 1, -glo_transpose);
             } else
                 str_cpy(tr, "0", 8);
-            fa_line(79, "TUNING", tn, fa_gl_row == 1u);
-            fa_line(96, "TRANSPOSE", tr, fa_gl_row == 2u);
+            fa_line(GLY(1), "TUNING", tn, fa_gl_row == 1u);
+            fa_line(GLY(2), "TRANSPOSE", tr, fa_gl_row == 2u);
         }
-        fa_line(113, "NOTE PRIORITY", glo_note_prio == 2u ? "HIGH" : glo_note_prio == 0u ? "LAST" : "LOW", fa_gl_row == 3u);
+        fa_line(GLY(3), "NOTE PRIORITY", glo_note_prio == 2u ? "HIGH" : glo_note_prio == 0u ? "LAST" : "LOW", fa_gl_row == 3u);
 #if BOARD_SMK37
-        fa_line(62 + 17 * FA_GL_PED, "PEDAL POLARITY", sus_rev ? "REVERSE" : "NORMAL", fa_gl_row == FA_GL_PED);
+        fa_line(GLY(FA_GL_PED), "PEDAL POLARITY", sus_rev ? "REVERSE" : "NORMAL", fa_gl_row == FA_GL_PED);
 #endif
-        fa_line(62 + 17 * FA_GL_FR, "FACTORY RESET", ">", fa_gl_row == FA_GL_FR);
-        fa_line(62 + 17 * FA_GL_SUP, "CREDITS", ">", fa_gl_row == FA_GL_SUP);
-        fa_line(62 + 17 * FA_GL_ABT, "ABOUT", ">", fa_gl_row == FA_GL_ABT);
+        fa_line(GLY(FA_GL_FR), "FACTORY RESET", ">", fa_gl_row == FA_GL_FR);
+        fa_line(GLY(FA_GL_SUP), "CREDITS", ">", fa_gl_row == FA_GL_SUP);
+        fa_line(GLY(FA_GL_ABT), "ABOUT", ">", fa_gl_row == FA_GL_ABT);
+        fa_line(GLY(FA_GL_CG), "CORING\xC3O", ">", fa_gl_row == FA_GL_CG);
         fa_ctext(120, 199, &AF_S, FA_SEL "  " FA_ALG "  " FA_GLO "=BACK", FA_MU);
     } else if (fa_gl == 4u) {                             /* MIDI SETTINGS: the MIDI options, one folder down */
         fa_frame("MIDI SETTINGS");
@@ -1786,6 +1834,7 @@ static uint32_t fa_track_preset(void)
         if (sl != fa_last_sl) {
             fa_base = (uint8_t)sl;
             fa_last_sl = (int16_t)sl;
+            fa_track_preset_changed = 1;
             if (fa_primed) {
                 fa_pp_until = fm1_ms + 1000u;
                 ch = 1;
@@ -1838,7 +1887,8 @@ static void fa_battery(int32_t xr, int32_t y)
 static void fa_scene(void)
 {
     uint32_t pg = fa_page, i, cur = fmg_curi(pg);
-    int pop = fb_rs_state() == FB_RS_ASK || fb_rs == FB_RS_OK || (fa_gl && fa_gl != 3u) || fa_sc || fa_sq || fa_ar || fa_sv || fmg_fx;
+    int pop = fb_rs_state() == FB_RS_ASK || fb_rs == FB_RS_OK || (fa_gl && fa_gl != 3u) || fa_sc || fa_sq || fa_ar || fa_sv || fmg_fx ||
+              cg_pop();
     char b[24];
     cv_rect(0, 0, 240, 240, FA_BGF);
     fa_tabs(pg);                                         /* the tab bar, the page's title, n / 7 (MIDI ONLY: amber beside it) */
@@ -1884,6 +1934,8 @@ static void fa_scene(void)
         if (text_w(&AF_N, nm) > 196 - nx)
             nf = &AF_M;
         fa_pl_text(nx, nf == &AF_N ? 215 : 219, nf, nm, FA_WH, FA_BGF);
+        if (cg_dirty)                                    /* (Murilo's build) the sound moved from the preset: a dot */
+            cv_rect(nx + text_w(nf, nm) + 5, 225, 5, 5, FA_OR);
         fa_battery(226, 219);
     }
     if (fb_rs_state() == FB_RS_ASK || fb_rs == FB_RS_OK)
@@ -1906,7 +1958,15 @@ static void fa_scene(void)
         fa_sv_conf ? fa_confirm_dialog() : fa_dialog();
     else if (fmg_fx)
         fa_fx_dialog();
-    else if (fa_msg_on()) {
+    else if (cg_pop()) {
+        cg_draw();                                       /* (Murilo's build: its screens) */
+        if (fa_msg_on()) {
+            int32_t mw = text_w(&AF_M, fa_msg) + 20;
+            cv_rect(120 - mw / 2, 96, mw, 26, FA_OR);
+            cv_rect(120 - mw / 2 + 2, 98, mw - 4, 22, FA_POP);
+            fa_ctext(120, 102, &AF_M, fa_msg, FA_OR);
+        }
+    } else if (fa_msg_on()) {
         int32_t mw = text_w(&AF_M, fa_msg) + 20;
         cv_rect(120 - mw / 2, 96, mw, 26, FA_OR);
         cv_rect(120 - mw / 2 + 2, 98, mw - 4, 22, FA_POP);
@@ -1916,8 +1976,9 @@ static void fa_scene(void)
         return;                                          /* the restore question is up: no other pop-up over it */
     if (fa_tp)
         fa_tp_draw();
-    if (fa_pp_on())
+    if (fa_pp_on() && !cg_pop())                          /* (Murilo's build: not over its screens) */
         fa_pp_draw();
+    cg_draw_over();
     if (fa_cpu_on())
         fa_cpu_draw();
 }
@@ -1961,6 +2022,7 @@ static uint32_t fa_signature(void)
     for (i = 0; i < NSTEP; i++)
         h = (h ^ (uint32_t)(t->step[i].n ? t->step[i].note[0] : 0u)) * 16777619u;
     h = (h ^ fa_batt()) * 16777619u;                         /* the battery icon */
+    h = (h ^ cg_sig()) * 16777619u;                          /* (Murilo's build: its screens) */
     return (h ^ t->preset) * 16777619u;
 }
 
@@ -2317,6 +2379,8 @@ static void fa_preset(int32_t s)
         fa_sv_slot = (uint8_t)((fa_sv_slot % m + m + (s > 0 ? 1u : m - 1u)) % m);
         return;                                           /* (2.5.1, the owner's: the name stays, only the slot moves) */
     }
+    if (cg_preset_hook(s))                                /* (Murilo's build: the sound was edited: SALVAR / CÓPIA / DESCARTAR first) */
+        return;
     /* the presets in the list (AURA Keys: 0..fb_count()-1): the one shown, or the patch the track came from (OWN) */
     cur = t->p[P_E7] >= 0 && t->p[P_E7] < (int32_t)FMINI_NSLOT ? (uint32_t)t->p[P_E7] : fa_base % FMINI_NSLOT;
     {   /* one preset per detent, however fast they came (s: the detents since the last frame, signed); round */
@@ -2373,6 +2437,8 @@ static void fa_factory_reset(void)
     fa_msg_until = fm1_ms + 1500u;
     ui.force = 1;
 }
+
+#include "coringao.c"                                    /* Murilo's build */
 
 static void fa_buttons(uint32_t pressed)
 {
@@ -2705,6 +2771,8 @@ static void fa_smk_input(uint32_t pressed)
     uint32_t hits, p, cur;
     int32_t d = ((pressed >> SMK_BTN_RIGHT) & 1u) ? 1 : ((pressed >> SMK_BTN_LEFT) & 1u) ? -1 : 0;
     smk_pad_ui = 1;
+    if (d && cg_lr(d))                                      /* (Murilo's build: in the setlist, the songs) */
+        d = 0;
     fa_mv_poll();
     fa_tmp_poll();
     if ((pressed >> SMK_BTN_FADER_BANK) & 1u) {            /* FADER BANK: A.ENV -> F.ENV -> MIX -> the screen, its pop-up */
@@ -2757,6 +2825,8 @@ static void fa_smk_input(uint32_t pressed)
     hits = smk_pad_hits;
     smk_pad_hits = 0;
     fm1_irq_on();
+    if (cg_pad_hits(hits))                                  /* (Murilo's build: the pads' modes) */
+        return;
     if (!hits || fa_gl || fa_sq || fa_sc)                 /* (the SEQ's pads show its steps: no action) */
         return;
     cur = fa_sv ? fa_sv_slot : fa_cur_slot();
@@ -2808,6 +2878,10 @@ static void fa_smk_pads(void)
         }
         return;
     }
+    if (cg_pads()) {                                      /* (Murilo's build: the pads' modes) */
+        cg_pads_vis();
+        return;
+    }
     {
         uint32_t cur = fa_sv ? fa_sv_slot : fa_pp_pend >= 0 ? (uint32_t)fa_pp_pend : fa_cur_slot(), base = cur / 16u * 16u;
         for (p = 0; p < SMK_NPAD; p++) {
@@ -2819,6 +2893,7 @@ static void fa_smk_pads(void)
                                                                                      * chosen one bright white */
         }
     }
+    cg_pads_vis();
 }
 #endif
 
@@ -2878,6 +2953,8 @@ static void fa_input(void)
     if (pressed & ~((1u << SMK_BTN_KNOB_BANK) | (1u << SMK_BTN_FADER_BANK) | (1u << SMK_BTN_LEFT) | (1u << SMK_BTN_RIGHT)))
         fa_tmp_end();                                       /* a button: the page a fader or K5..K8 showed goes first */
 #endif
+    cg_frame();                                             /* (Murilo's build: its modes, the dot, the beats) */
+    pressed = cg_buttons(pressed);                          /* .. and the buttons that are its own now */
     fa_buttons(pressed);
 #if BOARD_SMK37
     fa_smk_input(pressed);
@@ -2903,6 +2980,8 @@ static void fa_input(void)
 #endif
     fa_track_preset();                                      /* a new preset (the knob, a Program Change, a saved one): the screen stays */
     fa_cc_poll();                                         /* the CCs the MIDI inputs brought */
+    if (cg_input())                                       /* (Murilo's build: its screens have the encoders) */
+        return;
     if (fa_gl || fa_sq || fa_ar || fa_sv || fa_page != 6u)
         fmg_fx = 0;
     if (fa_page != 3u && fa_gl == 7u)
@@ -2992,6 +3071,8 @@ static void fa_input(void)
                     fa_fr_yes = 0;
                 } else if (fa_gl_row == FA_GL_SUP)
                     fa_gl = 6u;                            /* CREDITS (with the site's QR code) */
+                else if (fa_gl_row == FA_GL_CG)
+                    cg_open(CG_SET, 0);                    /* (Murilo's build: TEMA, KIT NAS TECLAS, PEDAL, ...) */
                 else
                     fa_gl = 3u;                            /* ABOUT */
             }
@@ -3205,6 +3286,7 @@ static void fa_leds(void)
     led_put(nl, panel.btn[B_GLO], fa_gl != 0u);
     led_put(nl, panel.btn[B_OCTDN], song.octave < 0);
     led_put(nl, panel.btn[B_OCTUP], song.octave > 0);
+    cg_leds(nl);                                            /* (Murilo's build: its buttons' lamps) */
     c = fm1_in.notes | fa_sound_keys();                     /* the keys held, and the notes sounding: arpeggio, sequence, MIDI */
     for (k = 0; k < 27u; k++)
         led_put(nl, LED_KEY0 + k, (int)((c >> k) & 1u));
@@ -3251,6 +3333,12 @@ static void fa_init(void)
     }
     song.sel = 0;
     fa_cfg_load();
+    cg_cfg_load();                                           /* (Murilo's build: its settings, track 2 the kit) */
+    cg_drum_init();
+    fa_pal_set(cg_theme);
+    if (cg_padmode == 2u)
+        cg_sl_read();
+    cg_clean();
     ui_idle |= 1u;                                           /* the idle light show (ui_input.c idle_leds): on, after a minute with no input */
     fa_primed = 0;
     fa_last_sl = -2;

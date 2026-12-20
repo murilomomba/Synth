@@ -59,50 +59,30 @@ jobs:
             test -d ~/fw-AC79_AIoT_SDK
             BOARD=smk37 sh build.sh
             ls -l build/*.fwsc
-            cp "build/synth-smk37-$V.fwsc" "build/aura-keys-$V-smk37.fwsc"
-            python3 tools/make_aura_installer.py "build/aura-keys-$V-smk37.fwsc" "$V" build/Instalar-AURA-Keys-SMK37.html
-            # os outros modelos (o mesmo som: muda só o nome do modelo no pacote) e o FM-1
-            for M in elite mke; do
-              BOARD=smk37 MODEL=$M sh build.sh
-              cp "build/synth-smk37-$M-$V.fwsc" "build/aura-keys-$V-$M.fwsc"
-            done
-            python3 tools/make_aura_installer.py "build/aura-keys-$V-elite.fwsc" "$V" build/Instalar-AURA-Keys-SMK37-Elite.html --model elite
-            python3 tools/make_aura_installer.py "build/aura-keys-$V-mke.fwsc" "$V" build/Instalar-AURA-Keys-MKE-P37.html --model mke
-            BOARD=fm1 sh build.sh
-            cp "build/synth-fm1-$V.fwsc" "build/aura-keys-$V-fm1.fwsc"
-            python3 tools/make_aura_installer.py "build/aura-keys-$V-fm1.fwsc" "$V" build/Instalar-AURA-Keys-FM1.html --board fm1
-            cp web/editor_aura.html build/Editor-AURA-Keys.html
-            (cd build && sha256sum aura-keys-*.fwsc Instalar-AURA-Keys-*.html Editor-AURA-Keys.html > SHA256SUMS && cat SHA256SUMS)
+            # Murilo's build: only the SMK-37 Pro, named Coringão
+            cp "build/synth-smk37-$V.fwsc" "build/coringao-$V-smk37.fwsc"
+            python3 tools/make_aura_installer.py "build/coringao-$V-smk37.fwsc" "$V" build/instalador-tmp.html
+            python3 tools/coringao_installer.py build/instalador-tmp.html "build/Instalar-Coringao-$V.html"
+            (cd build && sha256sum coringao-*.fwsc Instalar-Coringao-*.html > SHA256SUMS && cat SHA256SUMS)
           ) 2>&1 | while IFS= read -r l; do echo "$(date +%T) $l"; done | tee /tmp/aura-synth-smk37.log
       - uses: actions/upload-artifact@v4
         with:
-          name: aura-aura-synth-smk37
+          name: coringao
           path: |
-            aura-synth-smk37/build/aura-keys-*.fwsc
-            aura-synth-smk37/build/Instalar-AURA-Keys-*.html
-            aura-synth-smk37/build/Editor-AURA-Keys.html
-      - name: Release (só quando a versão ainda não tem a sua)
+            aura-synth-smk37/build/coringao-*.fwsc
+            aura-synth-smk37/build/Instalar-Coringao-*.html
+            aura-synth-smk37/build/SHA256SUMS
+      - name: Release (uma por versão)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          T="aura-keys-v$V"
-          # contador reiniciado a pedido do dono: a primeira versão pra valer é a 1.0.0, e as Releases de teste 1.0.0..1.0.5
-          # saem (só uma vez: depois que a 1.0.5 some, esta condição não vale mais)
-          if [ "$V" = "1.0.0" ] && gh release view aura-v1.0.5 >/dev/null 2>&1; then
-            for o in 1.0.0 1.0.1 1.0.2 1.0.3 1.0.4 1.0.5; do gh release delete "aura-v$o" --cleanup-tag --yes || true; done
-          fi
+          T="coringao-v$V"
+          F="build/coringao-$V-smk37.fwsc build/Instalar-Coringao-$V.html build/SHA256SUMS"
           if gh release view "$T" >/dev/null 2>&1; then
-            echo "a Release $T já existe (a versão não mudou): os arquivos são substituídos pelos deste build"
-            gh release upload "$T" build/aura-keys-$V-smk37.fwsc build/aura-keys-$V-elite.fwsc build/aura-keys-$V-mke.fwsc build/aura-keys-$V-fm1.fwsc build/Instalar-AURA-Keys-SMK37.html build/Instalar-AURA-Keys-SMK37-Elite.html build/Instalar-AURA-Keys-MKE-P37.html build/Instalar-AURA-Keys-FM1.html build/Editor-AURA-Keys.html build/SHA256SUMS --clobber
+            gh release upload "$T" $F --clobber
           else
-            cat > build/NOTAS.md <<'N'
-          AURA Keys para o SMK-37 Pro (firmware livre, GPL-3.0).
-          200 presets de fábrica, 000 a 199.
-          Abra o instalador no Chrome ou no Edge, com o teclado ligado por USB. Código-fonte: pasta aura-synth-smk37/ do branch comercial.
-          Novidades: o logo; os knobs (K2 a K5 os 4 knobs da tela, K6 SELECT, K7 ALGORITHM, K8 CUTOFF); a tela CREDITS; segurar < ou > acelera a troca de presets (10, 20, depois 50 por segundo).
-          N
-            gh release create "$T" build/aura-keys-$V-smk37.fwsc build/aura-keys-$V-elite.fwsc build/aura-keys-$V-mke.fwsc build/aura-keys-$V-fm1.fwsc build/Instalar-AURA-Keys-SMK37.html build/Instalar-AURA-Keys-SMK37-Elite.html build/Instalar-AURA-Keys-MKE-P37.html build/Instalar-AURA-Keys-FM1.html build/Editor-AURA-Keys.html build/SHA256SUMS --target "$GITHUB_SHA" \
-              --title "AURA Keys $V para SMK-37 Pro" --notes-file build/NOTAS.md --latest=false
+            printf 'Coringão %s para o SMK-37 Pro (versão pessoal do Murilo, baseada no AURA Keys, GPL-3.0).\nAbra o instalador no Chrome ou no Edge, com o teclado ligado por USB.\n' "$V" > build/NOTAS.md
+            gh release create "$T" $F --target "$GITHUB_SHA" --title "Coringão $V" --notes-file build/NOTAS.md --latest=false
           fi
       - name: Enviar log
         if: always()

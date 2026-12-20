@@ -32,7 +32,9 @@ enum { OBJ_SETTINGS, OBJ_PROJECT0, OBJ_UPRESET0 = OBJ_PROJECT0 + 4, OBJ_FM6BANK 
        OBJ_AUTOSAVE,
        OBJ_PRESET0,                            /* FMini-1 1.14.0: the 200 preset slots, 13 objects of 16 records (appended:
                                                 * the type ids are stored, so nothing above moves) */
-       OBJ_PRESET_LAST = OBJ_PRESET0 + 12u, OBJ_COUNT };
+       OBJ_PRESET_LAST = OBJ_PRESET0 + 12u,
+       OBJ_SETLIST,                            /* Murilo's build: the setlists (fmini_app.c coringao.c) */
+       OBJ_COUNT };
 #define OBJ_FM6VB 32u                          /* the voice bank's commit records (fm6_vbank.c; >= OBJ_COUNT: st_load
                                                 * never takes one, no object here takes its sectors) */
 
@@ -79,7 +81,10 @@ static uint32_t st_crc32(const void *p, uint32_t n) { return ~st_crc32_add(0xFFF
  * room (0xB1000..0xBAFFF, 10 sectors). FMini-1 has no sample engine, so they take USRFLASH, from FL_SMP_LO: 0xC2000..
  * 0xDBFFF (st_erase releases the stock mapping's marker before the first erase there, storage_hw.c). */
 #define ST_SMK_PRESET 0xC2000u
-_Static_assert(OBJ_COUNT == 10u + 13u && OBJ_PRESET0 == 10u && OBJ_UPFM6 == OBJ_FM6BANK + 1u,
+#define ST_SMK_SETLIST 0xB1000u                /* Murilo's build: the setlists, A 0xB1000 / B 0xB2000 (FL_DATA's spare) */
+_Static_assert(ST_SMK_SETLIST >= ST_SMK_VBANK + ST_SECTOR && ST_SMK_SETLIST + 2u * ST_SECTOR <= 0xBB000u,
+               "SMK store: the setlists in FL_DATA's spare");
+_Static_assert(OBJ_COUNT == 10u + 13u + 1u && OBJ_PRESET0 == 10u && OBJ_UPFM6 == OBJ_FM6BANK + 1u,
                "SMK store: a new object needs a place");
 _Static_assert(ST_SMK_PRESET == FL_SMP_LO && ST_SMK_PRESET + 26u * ST_SECTOR <= FL_SMP_HI,
                "SMK store: the preset slots inside USRFLASH (FL_SMP)");
@@ -93,6 +98,8 @@ static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy 
         [OBJ_SETTINGS] = 8};
     if (obj >= OBJ_PRESET0 && obj <= OBJ_PRESET_LAST)
         return ST_SMK_PRESET + ((obj - OBJ_PRESET0) * 2u + (copy & 1u)) * ST_SECTOR;
+    if (obj == OBJ_SETLIST)                            /* (Murilo's build) FL_DATA's spare 0xB1000 / 0xB2000 */
+        return ST_SMK_SETLIST + (copy & 1u) * ST_SECTOR;
     return ST_SMK_BASE + (ORDER[obj % OBJ_PRESET0] * 2u + (copy & 1u)) * ST_SECTOR;
 }
 
@@ -199,6 +206,8 @@ static uint32_t st_sector(uint32_t obj, uint32_t copy)  /* flash offset of copy 
         return 0xE5000u + copy * ST_SECTOR;
     if (obj >= OBJ_PRESET0 && obj <= OBJ_PRESET_LAST)     /* 0xA0000..0xBFFFF: free since 1.13 (see the map) */
         return 0xA0000u + (obj - OBJ_PRESET0) * 2u * ST_SECTOR + copy * ST_SECTOR;
+    if (obj == OBJ_SETLIST)                               /* (Murilo's build) after the preset slots: 0xBA000 / 0xBB000 */
+        return 0xBA000u + copy * ST_SECTOR;
     if (obj >= OBJ_UPRESET0)
         return 0xDC000u + (obj - OBJ_UPRESET0) * 2u * ST_SECTOR + copy * ST_SECTOR;
     return 0x97000u + (obj - OBJ_PROJECT0) * 2u * ST_SECTOR + copy * ST_SECTOR;

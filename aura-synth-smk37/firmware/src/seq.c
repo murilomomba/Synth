@@ -754,10 +754,26 @@ static void sus_release(void)                        /* the pedal is up: the not
             }
 }
 /* called every pass of the main loop: reads the pedal jack (smk_input.h's raw 0..1023, hysteresis 300 / 700) */
+static uint8_t cg_pedal_next;                       /* Murilo's build: the pedal is NEXT SONG (no sustain) */
+static uint8_t cg_pedal_hits;                       /* .. its presses (the UI takes them) */
 static void sus_poll(void)
 {
 #if BOARD_SMK37
     uint32_t raw = fm1_in.pedal;
+    if (cg_pedal_next) {                            /* (a press: the next song; nothing is sustained) */
+        static uint8_t dn;
+        int now = sus_rev ? raw > 700u : raw < 300u, up = sus_rev ? raw < 300u : raw > 700u;
+        if (sus_down) {
+            sus_down = 0;
+            sus_release();
+        }
+        if (!dn && now) {
+            dn = 1;
+            cg_pedal_hits++;
+        } else if (dn && up)
+            dn = 0;
+        return;
+    }
     if (!sus_down) {
         if (sus_rev ? raw > 700u : raw < 300u)
             sus_down = 1;
@@ -836,6 +852,108 @@ static __attribute__((noinline)) void kb_lat(uint32_t k)
 }
 #endif
 
+#if FELUCCA_FMINI_ONLY
+/* Murilo's build (coringao.c): the pads as a drum kit or as the performance effects, and the kit on the keys. The UI
+ * sets these; the audio ISR plays the pads here (ext_keys_block), with their velocity and their release.
+ *   cg_pad_isr  0: the pads are the UI's (presets, setlist); 1: the drum kit on track 2 (CG_DRUM_TRK); 2: the effects
+ *   cg_kb_route 0: the keys play the selected track; n: track n - 1 (the kit on the keys)
+ * The effects: perform.c's (perf_press), and STUTTER / GATE the SLICER on tracks 1 and 2 while held (their settings
+ * put back on release). cg_fx_latch: a press turns the effect on, the next press off (perf_latched; the slicer kept) */
+#define CG_DRUM_TRK 1u
+#define CG_FX_STUT 32u                                    /* (pad codes past PF_*: the slicer's) */
+#define CG_FX_GATE 33u
+static volatile uint8_t cg_pad_isr, cg_kb_route, cg_fx_latch, cg_fx_clear;
+static volatile uint8_t cg_drum_last = 0xFF;              /* the last pad struck in the kit (the UI edits its piece) */
+static volatile uint16_t cg_drum_seq;                     /* .. counts the hits (the UI sees a new one) */
+static volatile uint16_t cg_fx_held;                      /* the effect pads held (or latched), bit p = hardware pad p */
+/* the kit's pads (hardware pads 0..7 the top row): GM notes; GHOST is the snare at a third of the velocity */
+static const uint8_t CG_PAD_GM[16] = {48, 45, 41, 56, 39, 37, 38, 46,   36, 38, 42, 46, 36, 38, 42, 37};
+#define CG_PAD_GHOST 6u
+/* the effect pads: perform.c's effects (PF_*), and the slicer's */
+static const uint8_t CG_PAD_FX[16] = {PF_R8, PF_R16, PF_R32, CG_FX_STUT, PF_LPF, PF_HPF, PF_FLG, PF_PHS,
+                                      PF_REV, PF_TAPE, PF_FRZ, CG_FX_GATE, PF_OUP, PF_ODN, PF_ETHR, PF_RTHR};
+static int16_t cg_sl_keep[2][4];                          /* tracks 1, 2: their SLICER settings while a pad holds it */
+static uint8_t cg_sl_on;                                  /* bit 0 STUTTER, bit 1 GATE held */
+static void cg_slicer(uint32_t which, int down)          /* STUTTER (0) / GATE (1) on or off (the audio ISR) */
+{
+    uint32_t i, k, was = cg_sl_on;
+    if (down)
+        cg_sl_on |= (uint8_t)(1u << which);
+    else
+        cg_sl_on &= (uint8_t)~(1u << which);
+    for (i = 0; i < 2u; i++) {
+        track_t *t = &trk[i];
+        if (!was && cg_sl_on)                             /* the first held: keep the track's own settings */
+            for (k = 0; k < 4u; k++)
+                cg_sl_keep[i][k] = t->p[P_SLCR + k];
+        if (cg_sl_on) {
+            t->p[P_SLCR] = (cg_sl_on & 1u) ? SL_STUT : SL_GATE;   /* (both held: STUTTER) */
+            t->p[P_SLPAT] = (cg_sl_on & 1u) ? 13 : 1;     /* STUT: .x.x (every other 1/16 repeats); GATE: x.x. */
+            t->p[P_SLRATE] = 1;                           /* 1/16 */
+            t->p[P_SLDEPTH] = 127;
+        } else if (was)
+            for (k = 0; k < 4u; k++)
+                t->p[P_SLCR + k] = cg_sl_keep[i][k];
+    }
+}
+static void cg_fx_pad(uint32_t p, int down)
+{
+    uint32_t e = CG_PAD_FX[p & 15u], bit = 1u << (p & 15u);
+    if (cg_fx_latch) {
+        if (!down)
+            return;
+        down = !(cg_fx_held & bit);
+    } else if (!down && !(cg_fx_held & bit))
+        return;
+    if (down)
+        cg_fx_held |= (uint16_t)bit;
+    else
+        cg_fx_held &= (uint16_t)~bit;
+    if (e == CG_FX_STUT || e == CG_FX_GATE) {
+        cg_slicer(e - CG_FX_STUT, down);
+        return;
+    }
+    if (down) {                                           /* (perform.c's own LATCH is off: a press holds, a release ends) */
+        perf_held |= PF_BIT(e);
+        perf_ord[e] = ++perf_seq;
+    } else
+        perf_held &= ~PF_BIT(e);
+}
+static void cg_fx_all_off(void)                           /* the effect pads let go: every one of them off */
+{
+    uint32_t p;
+    for (p = 0; p < 16u; p++)
+        if ((cg_fx_held >> p) & 1u) {
+            uint8_t l = cg_fx_latch;
+            cg_fx_latch = 0;
+            cg_fx_pad(p, 0);
+            cg_fx_latch = l;
+        }
+}
+/* a pad hit (vel 1..127) or release (0) for the kit or the effects; 1 = taken */
+static int cg_pad_event(uint32_t p, uint32_t v)
+{
+    if (cg_pad_isr == 2u) {
+        cg_fx_pad(p, v != 0u);
+        return 1;
+    }
+    if (cg_pad_isr == 1u) {
+        track_t *t = &trk[CG_DRUM_TRK];
+        uint32_t n = CG_PAD_GM[p & 15u];
+        if (v) {
+            if ((p & 15u) == CG_PAD_GHOST)
+                v = v / 3u + 1u;
+            input_on(t, n, v);
+            cg_drum_last = (uint8_t)(p & 15u);
+            cg_drum_seq++;
+        } else
+            input_off(t, n);
+        return 0;                                         /* (the pad's note goes to MIDI OUT as before) */
+    }
+    return 0;
+}
+#endif
+
 #if BOARD_SMK37
 /* SMK-37 Pro: the keybed's 10 keys beyond the FM-1's 27 (C3..E3 below F3, G#5..C6 above G5) continue the keys: the
  * selected track's key map (kb_map: QNT, ROOT, SCALE, TRN, the octave; DRUM's GM drum map, SLICE's slices) past
@@ -855,13 +973,15 @@ static void ext_keys_block(void)
         while ((e = smk_padmidi_take()) >= 0) {
             p = ((uint32_t)e >> 8) & 15u;
             v = (uint32_t)e & 0x7Fu;
+            if (cg_pad_event(p, v))                       /* (Murilo's build: the kit or the effects) */
+                continue;
             midi_out_event((v ? 0x09u | (0x90u | SMK_PAD_CH) << 8 | v << 24 : 0x08u | (0x80u | SMK_PAD_CH) << 8)
                            | SMK_PAD_NOTE(p) << 16);
         }
     }
 #endif
     while ((e = smk_extkey_take()) >= 0) {
-        uint32_t k = (uint32_t)e >> 8, v = (uint32_t)e & 0x7Fu, sel = song.sel % NTRK, n, mc;
+        uint32_t k = (uint32_t)e >> 8, v = (uint32_t)e & 0x7Fu, sel = (cg_kb_route ? cg_kb_route - 1u : song.sel) % NTRK, n, mc;
         if (k >= FM1_NKEY)
             continue;
         if (!v) {
@@ -914,7 +1034,11 @@ static void keyboard_block(void)
         if (!((ch >> k) & 1u))
             continue;
         if ((cur >> k) & 1u) {                    /* the selected track; the key-up goes to the same one */
+#if FELUCCA_FMINI_ONLY
+            kb_trk[k] = cg_kb_route ? (uint8_t)((cg_kb_route - 1u) % NTRK) : song.sel;   /* (the kit on the keys) */
+#else
             kb_trk[k] = song.sel;
+#endif
             if (kb_asleep) {                      /* (SCREEN OFF: the wake press is swallowed) */
                 kb_note[k] = KB_SILENT;
                 continue;
@@ -1449,6 +1573,89 @@ static int32_t click_beat_now(void)
     return clk_pos == CLK_START ? 0 : (int32_t)(clk_step >> 2);
 }
 
+#if FELUCCA_FMINI_ONLY
+/* Murilo's build: the metronome (TEMPO, coringao.c), free running at the song tempo whether the transport runs or not
+ * (from the bar's top when it starts). cg_meter 0 2/4, 1 3/4, 2 4/4, 3 6/8 (six beats, accents on 1 and 4); cg_sub 0 none,
+ * 1 eighths, 2 sixteenths, 3 triplets (a beat in 1, 2, 4, 3); cg_acc the first beat accented; cg_vis: no sound, the UI
+ * blinks (cg_mt_seq / cg_mt_kind tell it). The count-in (cg_cin_req = bars, from the UI's PLAY): the bars' beats
+ * clicked, then PLAY. cg_clk_out: MIDI clock (24 a beat) out while on, Start / Stop with the transport */
+static volatile uint8_t cg_metro_on, cg_meter = 2, cg_sub, cg_acc = 1, cg_vis, cg_clk_out, cg_cin_req, cg_cin_left;
+static volatile uint16_t cg_mt_seq;                       /* beats sounded (the UI blinks on a new one) */
+static volatile uint8_t cg_mt_kind;                       /* .. the last: 1 a beat, 2 the first, 3 a subdivision */
+static uint32_t cg_mt_pos, cg_mt_i, cg_ck_pos;
+static uint8_t cg_was_playing;
+static void metro_beat(uint32_t kind)
+{
+    cg_mt_kind = (uint8_t)kind;
+    cg_mt_seq++;
+    if (!cg_vis)
+        click_req = (uint8_t)kind;
+}
+static void metro_tick(uint32_t n)
+{
+    static const uint8_t BEATS[4] = {2, 3, 4, 6}, DIV[4] = {1, 2, 4, 3};
+    uint32_t beats = BEATS[cg_meter & 3u], div = cg_cin_left ? 1u : DIV[cg_sub & 3u], per = beat_samples() / div, ticks = beats * div;
+    if (cg_fx_clear) {                                    /* the UI left the effects: every pad's effect ends */
+        cg_fx_clear = 0;
+        cg_fx_all_off();
+    }
+    if (cg_clk_out) {                                     /* MIDI clock: 24 a beat */
+        uint32_t cp = beat_samples() / 24u;
+        cg_ck_pos += n;
+        while (cp && cg_ck_pos >= cp) {
+            cg_ck_pos -= cp;
+            midi_out_event(0x0Fu | 0xF8u << 8);
+        }
+    }
+    if (song.playing != cg_was_playing) {
+        cg_was_playing = (uint8_t)(song.playing != 0u);
+        if (cg_clk_out)
+            midi_out_event(0x0Fu | (song.playing ? 0xFAu : 0xFCu) << 8);
+        if (song.playing) {                               /* the transport starts: the bar from its top */
+            cg_mt_pos = 0;
+            cg_mt_i = 0;
+            if (cg_metro_on)
+                metro_beat(cg_acc ? 2u : 1u);
+            return;
+        }
+    }
+    if (cg_cin_req) {                                     /* the count-in starts: its first beat now */
+        cg_cin_left = (uint8_t)(cg_cin_req * beats);
+        cg_cin_req = 0;
+        cg_mt_pos = 0;
+        cg_mt_i = 0;
+        metro_beat(2u);
+        return;
+    }
+    if (!cg_metro_on && !cg_cin_left) {
+        cg_mt_pos = 0;
+        cg_mt_i = 0;
+        return;
+    }
+    cg_mt_pos += n;
+    if (cg_mt_pos < per)
+        return;
+    cg_mt_pos -= per;
+    cg_mt_pos = cg_mt_pos < per ? cg_mt_pos : 0u;
+    cg_mt_i = (cg_mt_i + 1u) % ticks;
+    if (cg_cin_left) {
+        if (--cg_cin_left == 0u) {
+            transport_req = 1u;                           /* the count-in is over: PLAY (the next block) */
+            cg_mt_i = 0;
+            return;
+        }
+        metro_beat(cg_mt_i == 0u ? 2u : 1u);
+        return;
+    }
+    if (cg_mt_i == 0u)
+        metro_beat(cg_acc ? 2u : 1u);
+    else if (cg_mt_i % div)
+        metro_beat(3u);
+    else
+        metro_beat(cg_meter == 3u && cg_mt_i == 3u * div && cg_acc ? 2u : 1u);
+}
+#endif
+
 /* everything that happens between two rendered blocks */
 #if BOARD_SMK37
 /* SMK-37 Pro: the wheels (main.c smk_wheels) as the selected track's own MIDI controllers, as if played on its
@@ -1614,6 +1821,9 @@ static void events_block(uint32_t n)
         cin_record();
     if (song.playing)
         click_tick(seq_n);
+#if FELUCCA_FMINI_ONLY
+    metro_tick(n);
+#endif
     for (i = 0; i < NPART; i++)
         arp_step(&trk[i], clock_mode ? seq_n : n, clock_mode && song.playing ? seq_n : n);
     beat_pos += clock_mode ? seq_n : n;               /* the beat the ARP LED flashes on (ui_leds) */

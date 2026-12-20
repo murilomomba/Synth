@@ -68,6 +68,11 @@ ENG_MEM_FITS("DRUM", sizeof(drum_lane_t) * DV_NLANE);
  * so unmuted it sounds as if it never was. Performance state: not saved, not recorded, no undo; a sound load into the
  * track (ui.c load_begin) and a project load (project_restore_runtime) clear it, power-off too */
 static uint8_t drum_mute[NPART];
+#if FELUCCA_FMINI_ONLY
+/* Murilo's build: the kit on the pads (track 2) edits the piece last struck: per lane its tune (semitones), decay and tone
+ * moved from the kit's (0: as the kit has it); kept in the settings (fmini_app.c coringao.c) */
+static int8_t cg_drum_ofs[NLANE][3];
+#endif
 
 /* 1..3 named as the kit they play: aliases, never shown or offered (EDITOR_PROTOCOL.md: retired values) */
 static const char *const N_DRUM_KIT[] = {"STD", "66", "10", "77", "80", "10", "66", "55", "77", "DEEP", "TIGHT", "PERC"};
@@ -284,6 +289,14 @@ static void drum_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
     k.extra = (uint8_t)clamp(k.extra + p[P_E4] - 64, 0, 127);
     k.accent = (uint8_t)clamp(acc >> 9, 0, 127);         /* (Q16 -> 0..127) */
     k.tune = (int16_t)(L->st * 16 + (p[P_E1] - 64) * 3);   /* +-12 semitones */
+#if FELUCCA_FMINI_ONLY
+    if (t == &trk[1]) {                                  /* (Murilo's build: the kit's piece by piece) */
+        const int8_t *o = cg_drum_ofs[(uint32_t)v->s[0] & (DV_NLANE - 1u)];
+        k.tune = (int16_t)clamp(k.tune + o[0] * 16, -32767, 32767);
+        k.decay = (uint8_t)clamp(k.decay + o[1], 0, 127);
+        k.tone = (uint8_t)clamp(k.tone + o[2], 0, 127);
+    }
+#endif
     if (((const uint32_t *)&k)[0] != ((const uint32_t *)&L->key)[0] ||
         ((const uint32_t *)&k)[1] != ((const uint32_t *)&L->key)[1]) {
         dv_setup(&L->c, &k);                             /* (a parameter moved) */

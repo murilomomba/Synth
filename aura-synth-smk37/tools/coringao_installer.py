@@ -13,5 +13,6 @@ if FOOT not in page:
 page = page.replace(FOOT, "Coringão para o SMK-37 Pro: versão modificada por Murilo (12/2026) do firmware © 2026 Ledix Plugins")
 page = page.replace("AURA-SMK37-registro.txt", "Coringao-SMK37-registro.txt")
 page = page.replace("AURA Keys", "Coringão").replace("AURA KEYS", "CORINGÃO")
+page = page.replace("(o AURA está instalado", "(o Coringão está instalado").replace("backup do AURA para", "backup do Coringão para")
 open(dst, "w", encoding="utf-8").write(page)
 print("coringao_installer:", dst, page.count("Coringão"), "names")

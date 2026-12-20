@@ -22,6 +22,12 @@ static const int8_t CHORD_SHAPE[CH_POW - CH_MAJ + 1][CHORD_MAX] = {
     {0, 4, 7, -1}, {0, 3, 7, -1}, {0, 4, 7, 10}, {0, 4, 7, 11}, {0, 3, 7, 10}, {0, 5, 7, -1}, {0, 7, 12, -1},
 };
 
+#if FELUCCA_FMINI_ONLY
+/* Murilo's build (ACORDES): BAIXO adds the root an octave down to any voicing (as VOIC +OCT does, a seventh dropping its
+ * fifth); OITAVA moves the whole chord -2..+2 octaves */
+static volatile uint8_t cg_chord_bass;
+static volatile int8_t cg_chord_oct;
+#endif
 static uint8_t kb_chord[27][CHORD_MAX], kb_chn[27];   /* the notes key k started (kb_chn 0: none) */
 typedef struct { uint8_t id, ch, src, n, note[CHORD_MAX]; } mchord_t;   /* id: track + 1, 0 = free */
 static mchord_t mchord[MCHORD_N];
@@ -117,6 +123,26 @@ static uint32_t chord_make(const track_t *t, uint32_t root, uint8_t *out, int32_
     default:
         break;
     }
+#if FELUCCA_FMINI_ONLY
+    if (cg_chord_bass && t->p[P_VOIC] != VC_BASS) {     /* BAIXO: the root an octave below the lowest tone */
+        int32_t lo = iv[0];
+        for (i = 1; i < n; i++)
+            lo = iv[i] < lo ? iv[i] : lo;
+        if (n == CHORD_MAX) {                           /* (four tones: the fifth goes, as +OCT does) */
+            for (i = 0; i < n; i++)
+                if (iv[i] % 12 == 7) {
+                    for (j = i + 1u; j < n; j++)
+                        iv[j - 1u] = iv[j];
+                    n--;
+                    break;
+                }
+            if (n == CHORD_MAX)
+                n--;
+        }
+        iv[n++] = ((lo >= 0 ? lo / 12 : (lo - 11) / 12) - 1) * 12;   /* the root's octave below the lowest tone */
+    }
+    r += 12 * (int32_t)cg_chord_oct;
+#endif
     for (i = 1; i < n; i++)                             /* ascending */
         for (j = i; j > 0 && iv[j - 1u] > iv[j]; j--) {
             x = iv[j];
