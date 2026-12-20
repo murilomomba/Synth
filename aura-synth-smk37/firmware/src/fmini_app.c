@@ -19,27 +19,27 @@
  * Included by felucca.c before main.c. */
 #if FELUCCA_FMINI_ONLY
 #define FA_RGB(r, g, b) ((uint16_t)((((r) & 0xF8) << 8) | (((g) & 0xFC) << 3) | ((b) >> 3)))
-#define FA_OR FA_RGB(0xF5, 0xA5, 0x24)                   /* AURA amber: what is selected or on (tab, ring, switch, segment) */
-#define FA_WH FA_RGB(0xFA, 0xFA, 0xFC)                   /* white: values, names */
+#define FA_OR FA_RGB(0xC2, 0x60, 0x4C)                   /* AURA amber: what is selected or on (tab, ring, switch, segment) */
+#define FA_WH FA_RGB(0xF0, 0xE8, 0xD8)                   /* white: values, names */
 #define FA_CY FA_WH                                      /* (the knobs' values: white now) */
-#define FA_BGF FA_RGB(0x08, 0x08, 0x09)                  /* the screen's background */
-#define FA_PAN FA_RGB(0x28, 0x28, 0x2B)                  /* a panel: the tab bar, a group of switches, a graph */
-#define FA_POP FA_RGB(0x1C, 0x1C, 0x1F)                  /* a pop-up's background */
+#define FA_BGF FA_RGB(0x14, 0x10, 0x0D)                  /* the screen's background */
+#define FA_PAN FA_RGB(0x2A, 0x22, 0x1C)                  /* a panel: the tab bar, a group of switches, a graph */
+#define FA_POP FA_RGB(0x20, 0x1A, 0x15)                  /* a pop-up's background */
 #define FA_CARD FA_PAN                                   /* a control's card (the pop-ups' knobs) */
-#define FA_EDGE FA_RGB(0x3A, 0x3A, 0x3F)                 /* a card's edge */
-#define FA_TRK FA_RGB(0x34, 0x34, 0x38)                  /* a ring's track, a switch when off */
-#define FA_TRKP FA_RGB(0x46, 0x46, 0x4B)                 /* the same on a panel */
-#define FA_FILL FA_RGB(0x68, 0x4F, 0x29)                 /* under a curve (amber over a panel) */
-#define FA_INK FA_RGB(0x14, 0x0E, 0x05)                  /* text on amber */
+#define FA_EDGE FA_RGB(0x3E, 0x33, 0x2A)                 /* a card's edge */
+#define FA_TRK FA_RGB(0x38, 0x2E, 0x26)                  /* a ring's track, a switch when off */
+#define FA_TRKP FA_RGB(0x4A, 0x3E, 0x34)                 /* the same on a panel */
+#define FA_FILL FA_RGB(0x5E, 0x34, 0x2A)                 /* under a curve (amber over a panel) */
+#define FA_INK FA_RGB(0xF0, 0xE8, 0xD8)                  /* text on amber */
 #define FA_CR FA_WH                                      /* labels in the pop-ups */
-#define FA_MU FA_RGB(0xA5, 0xA5, 0xAC)                   /* grey text: labels not selected, hints */
-#define FA_DIM FA_RGB(0x76, 0x76, 0x7C)                  /* a ring not selected, a dotted line */
-#define FA_SEP FA_RGB(0x1E, 0x1E, 0x21)                  /* the foot's rule */
-#define FA_RED FA_RGB(0xD6, 0x38, 0x2B)
-#define FA_BLUE FA_RGB(0x2F, 0x7F, 0xE0)
-#define FA_BOX FA_RGB(0x0F, 0x0F, 0x11)
-#define FA_LINE FA_RGB(0x3A, 0x3A, 0x3F)
-#define FA_RULE FA_RGB(0x4A, 0x4A, 0x50)
+#define FA_MU FA_RGB(0xA8, 0x98, 0x84)                   /* grey text: labels not selected, hints */
+#define FA_DIM FA_RGB(0x7A, 0x6B, 0x59)                  /* a ring not selected, a dotted line */
+#define FA_SEP FA_RGB(0x26, 0x1E, 0x19)                  /* the foot's rule */
+#define FA_RED FA_RGB(0xD4, 0x84, 0x8C)
+#define FA_BLUE FA_RGB(0x98, 0x88, 0xA8)
+#define FA_BOX FA_RGB(0x10, 0x0C, 0x0A)
+#define FA_LINE FA_RGB(0x3E, 0x33, 0x2A)
+#define FA_RULE FA_RGB(0x52, 0x45, 0x3A)
 #define FA_NPAGE 7u
 
 static uint8_t fa_page;                                  /* 0..6 */
@@ -816,7 +816,7 @@ static void fa_frame(const char *title)
 static void fa_line(int32_t y, const char *lb, const char *val, int hot)
 {
     if (hot)
-        cv_rect(16, y - 5, 208, 21, FA_RGB(0x2C, 0x2C, 0x30));
+        cv_rect(16, y - 5, 208, 21, FA_RGB(0x33, 0x29, 0x22));
     fa_ltext(22, y, &AF_M, lb, hot ? FA_OR : FA_CR);
     fa_rtext(218, y, &AF_M, val, hot ? FA_OR : FA_CR);
 }
@@ -1037,7 +1037,7 @@ static void fa_seq_dialog(void)
         notes |= t->step[i].n;
     for (i = 0; i < NSTEP; i++) {
         int32_t x = 31 + (int32_t)(i % 8u) * SQ_PITCH, y = 10 + (int32_t)(i / 8u) * SQ_PITCH;
-        uint16_t c = FA_RGB(0x28, 0x28, 0x2B);            /* empty */
+        uint16_t c = FA_RGB(0x2A, 0x22, 0x1C);            /* empty */
         if (i == now)
             c = FA_OR;
         else if (i < len && t->step[i].n)
@@ -1045,7 +1045,7 @@ static void fa_seq_dialog(void)
         else if (fa_sq_rec && i == fa_sq_cur && fa_sq_blink())
             c = FA_CR;                                    /* the next slot of the take */
         else if (i < len && (notes || fa_sq_cur))
-            c = FA_RGB(0x5A, 0x22, 0x1C);                 /* a rest of the take (SELECT, 1.22.0): a dark red */
+            c = FA_RGB(0x5E, 0x34, 0x2A);                 /* a rest of the take (SELECT, 1.22.0): a dark red */
         cv_rrect(x, y, SQ_SIZE, SQ_SIZE, 4, c, bg);
     }
     str_cpy(b, fa_sq_rec ? "REC" : song.playing ? "PLAY" : "STOP", 5);
@@ -1695,7 +1695,7 @@ static void fa_gl_dialog(void)
             else
                 str_cpy(cc, "OFF", 4);
             if (hot)
-                cv_rect(16, y - 4, 204, 20, FA_RGB(0x2C, 0x2C, 0x30));
+                cv_rect(16, y - 4, 204, 20, FA_RGB(0x33, 0x29, 0x22));
             fa_ltext(20, y + 3, &AF_X, tag, FA_MU);
             fa_ltext(54, y, &AF_M, nm, hot ? FA_OR : FA_CR);
             fa_rtext(214, y, &AF_M, cc, hot ? FA_OR : FA_CR);
@@ -1706,7 +1706,7 @@ static void fa_gl_dialog(void)
             if (thumb < 12)
                 thumb = 12;
             at = (FA_NCC > 6u) ? (int32_t)top * (th - thumb) / (int32_t)(FA_NCC - 6u) : 0;
-            cv_rect(223, ty, 3, th, FA_RGB(0x28, 0x28, 0x2B));
+            cv_rect(223, ty, 3, th, FA_RGB(0x2A, 0x22, 0x1C));
             cv_rect(223, ty + at, 3, thumb, FA_CR);
         }
         fa_ctext(120, 190, &AF_S, "MIDI LEARN: SEND A CC   " FA_ALG " = CC", FA_OR);
@@ -2794,11 +2794,11 @@ static void fa_smk_pads(void)
             uint32_t i = base + p;
             /* (the owner's) each window of 16 its colour: 1..16 blue, 17..32 red, 33..48 yellow, 49..64 green; a step
              * with a note lit in it, the one that plays white, the others (rests, empty) dark */
-            static const uint32_t WIN[4] = {0x1E50FFu, 0xFF2010u, 0xFFC000u, 0x18E040u};
+            static const uint32_t WIN[4] = {0xC2604Cu, 0xC47880u, 0x9888A8u, 0xE2D4BCu};   /* mum: terra rose lilac beige */
             if (i >= NSTEP)
                 fa_pad(p, 0, 0);
             else if (i == now)
-                fa_pad(p, 0xFFFFFFu, 256u);               /* the step that plays: white */
+                fa_pad(p, 0xF0E8D8u, 256u);               /* the step that plays: cream */
             else if (i < len && t->step[i].n)
                 fa_pad(p, WIN[i / 16u], 128u);            /* a note: its window's colour */
             else if (fa_sq_rec && i == fa_sq_cur && fa_sq_blink())
@@ -2815,7 +2815,7 @@ static void fa_smk_pads(void)
             if (k >= (fa_sv ? fa_sv_n() : fb_count()))  /* AURA Keys: a pad past the list is dark */
                 fa_pad(p, 0, 0);
             else
-                fa_pad(p, k == cur ? 0xFFFFFFu : 0x1E50FFu, k == cur ? 256u : 20u);   /* (the owner's, 2.5.10) dim blue, the
+                fa_pad(p, k == cur ? 0xF0E8D8u : 0xC2604Cu, k == cur ? 256u : 28u);   /* mum: dim terra, the chosen one cream */   /* (the owner's, 2.5.10) dim blue, the
                                                                                      * chosen one bright white */
         }
     }
