@@ -1138,7 +1138,7 @@ static uint8_t fa_gl;                                     /* 0 closed, 1 the lis
 #define FA_GL_SUP 5u
 #define FA_GL_ABT 6u
 #endif
-#define FA_GL_CG (FA_GL_N - 1u)                           /* Murilo's build: CORINGÃO (coringao.c's settings), the last row */
+#define FA_GL_CG (FA_GL_N - 1u)                           /* Murilo's build: CORINGÃƒO (coringao.c's settings), the last row */
 static uint8_t fa_gl_row;                                 /* GLOBAL (fa_gl 1): 0 MIDI SETTINGS, 1 TUNING, 2 TRANSPOSE, 3 NOTE PRIORITY,
                                                            * 4 FACTORY RESET (fa_gl 8: its question), 5 SUPPORT, 6 ABOUT;
                                                            * MIDI SETTINGS (fa_gl 4): 0 MIDI IN, 1 CHANNEL, 2 MIDI CC, 3 CLOCK;
@@ -2379,7 +2379,7 @@ static void fa_preset(int32_t s)
         fa_sv_slot = (uint8_t)((fa_sv_slot % m + m + (s > 0 ? 1u : m - 1u)) % m);
         return;                                           /* (2.5.1, the owner's: the name stays, only the slot moves) */
     }
-    if (cg_preset_hook(s))                                /* (Murilo's build: the sound was edited: SALVAR / CÓPIA / DESCARTAR first) */
+    if (cg_preset_hook(s))                                /* (Murilo's build: the sound was edited: SALVAR / CÃ“PIA / DESCARTAR first) */
         return;
     /* the presets in the list (AURA Keys: 0..fb_count()-1): the one shown, or the patch the track came from (OWN) */
     cur = t->p[P_E7] >= 0 && t->p[P_E7] < (int32_t)FMINI_NSLOT ? (uint32_t)t->p[P_E7] : fa_base % FMINI_NSLOT;
