@@ -66,16 +66,24 @@ static int coringao_tests(const char *dir)
     fa_gl = 0; fa_sv = 0; fa_ar = 0; fa_sq = 0; fa_sc = 0; fmg_fx = 0; cg_scr = 0;
     fm1_in.buttons = 0;
     fframes(200);
-    /* PATCH: CTRL OSC MIX FILT F.ENV A.ENV, PRESET (settings over FILT), round */
+    /* 2.6.10 (choice A): a tap is AURA Keys' own: PATCH FILT, SCALE OSC / MIX, CHORD F.ENV, NOTE REPEAT CTRL, PARA FILT / PRESET */
     fa_page = 0; fa_gl = 0;
-    for (i = 1; i <= 5u; i++) {
-        fpress(B_HOME);
-        if (fa_page != i || fa_gl) CG_FAIL("PATCH tap %u: page %u gl %u", (unsigned)i, (unsigned)fa_page, (unsigned)fa_gl);
-    }
     fpress(B_HOME);
-    if (fa_page != 3u || fa_gl != 7u) CG_FAIL("PATCH after A.ENV: PRESET (page %u gl %u)", (unsigned)fa_page, (unsigned)fa_gl);
+    if (fa_page != 3u || fa_gl || cg_scr) CG_FAIL("PATCH tap: FILT (page %u gl %u)", (unsigned)fa_page, (unsigned)fa_gl);
+    fpress(B_SCL);
+    if (fa_page != 1u || cg_scr) CG_FAIL("SCALE tap: OSC (%u)", (unsigned)fa_page);
+    fpress(B_SCL);
+    if (fa_page != 2u) CG_FAIL("SCALE again: MIX (%u)", (unsigned)fa_page);
+    fpress(B_ENV);
+    if (fa_page != 4u || cg_ch_on) CG_FAIL("CHORD tap: F.ENV, no chords (%u)", (unsigned)fa_page);
+    fpress(B_LFO);
+    if (fa_page != 0u || cg_fx_lock) CG_FAIL("NOTE REPEAT tap: CTRL (%u)", (unsigned)fa_page);
+    fpress(B_EDIT);
+    if (fa_page != 3u || cg_scr) CG_FAIL("PARA tap: FILT (%u %u)", (unsigned)fa_page, (unsigned)cg_scr);
+    fpress(B_EDIT);
+    if (fa_gl != 7u) CG_FAIL("PARA again: PRESET SETTINGS (%u)", (unsigned)fa_gl);
     fpress(B_HOME);
-    if (fa_page != 0u || fa_gl) CG_FAIL("PATCH after PRESET: CTRL (page %u gl %u)", (unsigned)fa_page, (unsigned)fa_gl);
+    if (fa_gl) CG_FAIL("PATCH: PRESET SETTINGS closes");
     /* PATCH held: the pads' popup, pads 1..4 */
     fm1_in.buttons |= 1u << panel.btn[B_HOME]; host_pressed |= 1u << panel.btn[B_HOME];
     fframes(600);
@@ -103,16 +111,27 @@ static int coringao_tests(const char *dir)
         cg_pad_event(9u, 0u);
     }
     cg_kit_keys = 0; cg_padmode = 0; fframes(3200);
-    /* PARA: the TEMPO screen; taps 500 ms apart: 120 BPM; held: the metronome */
+    /* PARA held: the TEMPO screen; taps on it 500 ms apart: 120 BPM; held on it: the click; < > its pages */
     song.g[G_BPM] = 90;
-    fpress(B_EDIT);
-    if (cg_scr != CG_TEMPO) CG_FAIL("PARA tap: TEMPO (%u)", (unsigned)cg_scr);
-    for (i = 0; i < 4u; i++) { fframes(470); fpress(B_EDIT); }
+    fhold(B_EDIT);
+    if (cg_scr != CG_TEMPO) CG_FAIL("PARA held: TEMPO (%u)", (unsigned)cg_scr);
+    for (i = 0; i < 5u; i++) { fframes(470); fpress(B_EDIT); }
     if (song.g[G_BPM] < 118 || song.g[G_BPM] > 122) CG_FAIL("tap tempo: %d", song.g[G_BPM]);
     cg_metro_on = 0;
     fhold(B_EDIT);
-    if (!cg_metro_on) CG_FAIL("PARA held: metronome on");
+    if (!cg_metro_on || cg_scr != CG_TEMPO) CG_FAIL("PARA held on TEMPO: the click on");
     cg_redraw(dir, 200);
+    fturn(EN_K1 + 1, 1);
+    if (cg_meter != 3u) CG_FAIL("K3: COMPASSO 6/8 (%u)", (unsigned)cg_meter);
+    cg_meter = 2;
+    cg_lr(1);
+    if (cg_page != 1u) CG_FAIL("> : TEMPO page 2");
+    cg_redraw(dir, 215);
+    fturn(EN_K1 + 3, 1);
+    if (!cg_clk_out) CG_FAIL("page 2 K5: CLOCK");
+    cg_clk_out = 0;
+    fturn(EN_ALGO, 2);
+    if (song.g[G_BPM] < 120) CG_FAIL("K7: the BPM");
     /* the metronome: 4/4 at 120, sixteenths: a bar of 16 clicks, the first accented, every fourth a beat */
     {   uint32_t kinds[16], n = 0, s0;
         song.g[G_BPM] = 120; cg_meter = 2; cg_sub = 2; cg_acc = 1; cg_vis = 0; song.playing = 0;
@@ -135,10 +154,10 @@ static int coringao_tests(const char *dir)
         transport_req = 0;
     }
     fpress(B_HOME);
-    /* CHORD: tap on / off; held: the screen; the field of G major on E: Em (E G B), BAIXO adds E an octave down */
+    /* CHORD held: on / off; SCALE held: the screen; the field of G major on E: Em (E G B), BAIXO adds E an octave down */
     cg_ch_on = 0;
-    fpress(B_ENV);
-    if (!cg_ch_on) CG_FAIL("CHORD tap: on");
+    fhold(B_ENV);
+    if (!cg_ch_on) CG_FAIL("CHORD held: on");
     fframe();
     if (trk[0].p[P_CHRD] != CH_DIA3 || trk[0].p[P_VOICE] != V_POLY) CG_FAIL("chords: CAMPO, POLY");
     {   uint8_t out[CHORD_MAX]; int32_t r; uint16_t m; uint32_t n;
@@ -156,24 +175,25 @@ static int coringao_tests(const char *dir)
         chord_last[0].root = (uint8_t)r; chord_last[0].n = (uint8_t)n; chord_last[0].mask = m;
         for (k = 0; k < n; k++) chord_last[0].note[k] = out[k];
     }
-    fhold(B_ENV);
-    if (cg_scr != CG_CHORD || cg_row != 2u) CG_FAIL("CHORD held: its screen on TIPO");
+    fhold(B_SCL);
+    if (cg_scr != CG_CHORD) CG_FAIL("SCALE held: the chords' screen");
     cg_redraw(dir, 201);
-    fpress(B_SCL);
-    if (cg_scr) CG_FAIL("SCALE on the chords' screen: closes");
-    fpress(B_SCL);
-    if (cg_scr != CG_CHORD || cg_row) CG_FAIL("SCALE: the chords' screen on TOM");
     fturn(EN_ALGO, 2);
-    if (cg_root != 9u) CG_FAIL("TOM: G + 2 = A (%u)", (unsigned)cg_root);
-    cg_root = 7;
+    if (cg_root != 9u) CG_FAIL("K7 TOM: G + 2 = A (%u)", (unsigned)cg_root);
+    cg_lr(1);
+    if (cg_scale != 2u) CG_FAIL("> : ESCALA menor (%u)", (unsigned)cg_scale);
+    fturn(EN_K1, 1);
+    if (cg_ch_type != 1u) CG_FAIL("K2: TIPO CAMPO 7");
+    cg_root = 7; cg_scale = 1; cg_ch_type = 0;
     fpress(B_SCL);
-    fpress(B_ENV);
-    if (cg_ch_on) CG_FAIL("CHORD tap: off");
+    if (cg_scr || fa_page != 1u) CG_FAIL("SCALE tap on the chords' screen: closes, OSC");
+    fhold(B_ENV);
+    if (cg_ch_on) CG_FAIL("CHORD held: off");
     fframe();
     if (trk[0].p[P_CHRD] != CH_OFF) CG_FAIL("chords off");
     /* NOTE REPEAT held: the effects on the pads; a pad holds its effect; STUTTER is the slicer, put back after */
     fm1_in.buttons |= 1u << panel.btn[B_LFO]; host_pressed |= 1u << panel.btn[B_LFO];
-    fframe(); fframe();
+    fframes(500);
     if (cg_scr != CG_FXMAP || cg_pad_isr != 2u) CG_FAIL("NOTE REPEAT held: effects (%u %u)", (unsigned)cg_scr, (unsigned)cg_pad_isr);
     cg_pad_event(1u, 90u);
     if (!(perf_held & PF_BIT(PF_R16))) CG_FAIL("pad 2: REP 1/16 held");
@@ -190,12 +210,12 @@ static int coringao_tests(const char *dir)
     fframes(600);
     fm1_in.buttons = 0; fframe(); fframe();
     if (cg_scr || cg_fx_lock) CG_FAIL("NOTE REPEAT let go: back (%u %u)", (unsigned)cg_scr, (unsigned)cg_fx_lock);
-    fpress(B_LFO);
-    if (!cg_fx_lock || cg_scr != CG_FXMAP) CG_FAIL("NOTE REPEAT tap: locked");
+    fhold(B_LFO);
+    if (!cg_fx_lock || cg_scr != CG_FXMAP) CG_FAIL("NOTE REPEAT held, no pad: locked");
     fframe();
     if (cg_pad_isr != 2u) CG_FAIL("locked: the pads are effects");
     fpress(B_LFO);
-    if (cg_fx_lock || cg_scr) CG_FAIL("NOTE REPEAT tap again: unlocked");
+    if (cg_fx_lock || cg_scr) CG_FAIL("NOTE REPEAT tap: unlocked");
     fframe(); metro_tick(CTL);
     if (cg_pad_isr) CG_FAIL("unlocked: pads back");
     /* the save flow: a factory preset edited shows the dot; a change asks; DESCARTAR goes on */
@@ -204,14 +224,23 @@ static int coringao_tests(const char *dir)
     fa_page = 3; fmg_force_page = 3; fmg_knob(0, 4); fframes(50);
     if (!cg_dirty) CG_FAIL("a knob turned: the dot");
     cg_redraw(dir, 212);
-    fa_preset(1);
-    if (cg_scr != CG_ASK || cg_goto != 6 || fa_cur_slot() != 5u) CG_FAIL("a change with the dot: the question (%u %d)", (unsigned)cg_scr, cg_goto);
-    if (cg_pick != 1u) CG_FAIL("factory: CÓPIA chosen first");
-    cg_redraw(dir, 203);
-    cg_pick = 2; fpress(B_SAVE);
-    if (cg_scr || fa_cur_slot() != 6u) CG_FAIL("DESCARTAR: on to 006 (%u %u)", (unsigned)cg_scr, (unsigned)fa_cur_slot());
-    fframes(100);
-    if (cg_dirty) CG_FAIL("006 loaded: clean");
+    {   uint8_t edited[FG_SIZE];
+        memcpy(edited, fmini_patch[0], FG_SIZE);
+        fa_preset(1);
+        fframes(100);
+        if (cg_scr || fa_cur_slot() != 6u || cg_dirty) CG_FAIL("a change with the dot: no question, on to 006 (%u %u)", (unsigned)cg_scr, (unsigned)fa_cur_slot());
+        if (!cg_draft.ok || cg_draft.base != 5u) CG_FAIL("the edited 005 kept as the draft");
+        fpress(B_SAVE);
+        if (cg_scr != CG_SAVE) CG_FAIL("BT: the save options");
+        cg_lr(1); cg_lr(1);
+        if (cg_pick != 3u) CG_FAIL("> > : NOME (%u)", (unsigned)cg_pick);
+        cg_lr(-1);
+        cg_redraw(dir, 203);
+        fpress(B_SAVE);
+        fframes(20);
+        if (cg_scr || !cg_dirty || fa_cur_slot() != 5u || memcmp(edited, fmini_patch[0], FG_SIZE)) CG_FAIL("RECUPERAR: the edited 005 again (%u %u)", (unsigned)cg_dirty, (unsigned)fa_cur_slot());
+        cg_load_slot(6); fframes(100);
+    }
     /* BT: SALVAR / CÓPIA / NOME; a factory preset copies, with "2" */
     {   uint32_t n0 = fb_count();
         char want[16];

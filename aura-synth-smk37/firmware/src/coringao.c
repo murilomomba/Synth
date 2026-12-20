@@ -13,7 +13,7 @@
  * Settings in favorites.factory rows 10..13 (no engine of this firmware has favourites), saved with the settings. */
 
 /* ------------------------------------------------------------ state --- */
-enum { CG_NONE, CG_TEMPO, CG_CHORD, CG_DRUM, CG_FXMAP, CG_PADS, CG_SAVE, CG_ASK, CG_FULL, CG_SET, CG_SLIST, CG_SLEDIT };
+enum { CG_NONE, CG_TEMPO, CG_CHORD, CG_DRUM, CG_FXMAP, CG_PADS, CG_SAVE, CG_FULL, CG_SET, CG_SLIST, CG_SLEDIT };
 static uint8_t cg_on = 1;                                 /* 0: the buttons as AURA Keys had them (the host test's first half) */
 static uint8_t cg_scr, cg_row;                            /* the screen up (CG_*), its cursor */
 static uint8_t cg_theme, cg_padmode, cg_kit_keys, cg_pedal, cg_sl_palco = 1;   /* settings (cg_cfg_*) */
@@ -28,10 +28,8 @@ static char cg_toast[24];
 static uint32_t cg_hash0;                                 /* the sound as loaded or saved */
 static uint8_t cg_dirty, cg_base_wait = 4;
 static uint8_t cg_pick;                                   /* SAVE / ASK: the option chosen */
-static int16_t cg_goto = -1;                              /* ASK: the slot the change goes to */
 static uint8_t cg_full_slot;
-static uint8_t cg_full_copy;                              /* FULL: overwriting for a CÓPIA (1) or for a change (ASK: 2) */
-static uint8_t cg_bypass;                                 /* a preset change the flow allowed */
+static uint8_t cg_page;                                   /* TEMPO: its page (0, 1) */
 /* the chords: a POLY the chords forced on a MONO sound (given back when they go off or the sound changes) */
 static uint8_t cg_voice_forced, cg_voice_real;
 /* the drum screen: shown a while after a hit or a turn */
@@ -257,30 +255,18 @@ static int cg_write(uint32_t k, const char *name)          /* the sound into slo
         cg_say("ERRO AO SALVAR");
     return rc;
 }
-static void cg_after(void);                               /* (the change a question held back) */
 static void cg_do_copy(void)
 {
     char nm[13];
     uint32_t n = fb_count();
     cg_copy_name(nm, ENGINES[ENGI_FMINI]->presets[fa_cur_slot()].name);
     if (n >= FMINI_NSLOT) {                               /* MEMÓRIA CHEIA: a user preset to write over */
-        cg_full_copy = cg_scr == CG_ASK ? 2u : 1u;
         cg_full_slot = FMINI_NFACTORY;
         cg_scr = CG_FULL;
         return;
     }
-    if (cg_write(n, nm) == 0)
-        cg_after();
-    if (cg_scr != CG_FULL)
-        cg_scr = CG_NONE;
-}
-static void cg_after(void)
-{
-    if (cg_goto >= 0) {
-        uint32_t k = (uint32_t)cg_goto;
-        cg_goto = -1;
-        cg_load_slot(k);
-    }
+    cg_write(n, nm);
+    cg_scr = CG_NONE;
 }
 
 /* -------------------------------------------------------- the chords --- */
@@ -421,26 +407,26 @@ static void cg_close_old(void)                            /* AURA's pop-ups clos
 }
 static void cg_open(uint32_t s, uint32_t row)
 {
-    if (cg_scr == CG_ASK && s != CG_FULL)
-        cg_goto = -1;                                     /* (a question left: the change it held is dropped) */
     cg_close_old();
+    cg_page = 0;
     cg_scr = (uint8_t)s;
     cg_row = (uint8_t)row;
     ui.force = 1;
 }
 static void cg_close(void)
 {
-    if (cg_scr == CG_ASK)
-        cg_goto = -1;
     cg_scr = CG_NONE;
     cg_cfg_save();
     ui.force = 1;
 }
 
 /* ----------------------------------------------------------- setlist --- */
+static void cg_draft_keep(void);
 static void cg_sl_play(uint32_t i)                        /* song i of the list: its sound and tempo, no question */
 {
     cg_song_t *s;
+    if (cg_dirty)
+        cg_draft_keep();                                  /* (an edited sound left: the draft) */
     cg_sl_read();
     s = cg_song(i);
     cg_sl_cur = (uint8_t)(i % CG_SL_SONGS);
@@ -495,37 +481,83 @@ static void cg_sl_edit_save(void)
     cg_scr = CG_NONE;
 }
 
+/* ------------------------------------------------------------ the draft --- */
+/* 2.6.10: no question before a preset change. A sound edited and left (a preset change) is kept as the draft (RASCUNHO):
+ * BT > RECUPERAR brings it back (then SALVAR / CÓPIA). One draft, the last; RAM only (power-off forgets it) */
+typedef struct {
+    uint8_t ok, base;                                     /* a draft is kept; the preset it was edited from */
+    int16_t p[P_COUNT];
+    uint8_t patch[FG_SIZE];
+    int16_t g[12];
+    uint16_t frel;
+    uint8_t mw, bend, vel;
+} cg_draft_t;
+static cg_draft_t cg_draft __attribute__((aligned(4), section(".pool")));
+static void cg_draft_keep(void)                           /* the sound as it is, before it changes */
+{
+    const track_t *t = &trk[0];
+    uint32_t i;
+    memcpy(cg_draft.p, t->p, sizeof cg_draft.p);
+    if (cg_voice_forced)
+        cg_draft.p[P_VOICE] = cg_voice_real;
+    memcpy(cg_draft.patch, fmini_patch[0], FG_SIZE);
+    for (i = 0; i < 12u; i++)
+        cg_draft.g[i] = song.g[FA_XG[i]];
+    cg_draft.frel = (uint16_t)t->frel;
+    cg_draft.mw = (uint8_t)t->mw;
+    cg_draft.bend = (uint8_t)fm_bend_mode;
+    cg_draft.vel = (uint8_t)fm_vel_sens;
+    cg_draft.base = (uint8_t)fa_cur_slot();
+    cg_draft.ok = 1;
+}
+static void cg_draft_back(void)                           /* RECUPERAR: the draft plays again, edited (the dot) */
+{
+    track_t *t = &trk[0];
+    uint32_t i;
+    int16_t keep[4] = {t->p[P_MUTE], t->p[P_CHRD], t->p[P_VOIC], t->p[P_SLCR]};
+    if (!cg_draft.ok)
+        return;
+    memcpy(t->p, cg_draft.p, sizeof cg_draft.p);
+    t->p[P_MUTE] = keep[0];
+    t->p[P_CHRD] = keep[1];
+    t->p[P_VOIC] = keep[2];
+    t->p[P_SLCR] = keep[3];
+    t->p[P_E7] = (int16_t)FMINI_OWN;                      /* (its own patch: nothing reloads over it) */
+    fmini_set_patch(0, cg_draft.patch);
+    fmini_slot[0] = FMINI_OWN;
+    for (i = 0; i < 12u; i++)
+        song.g[FA_XG[i]] = cg_draft.g[i];
+    t->frel = cg_draft.frel;
+    t->mw = cg_draft.mw;
+    fm_bend_mode = cg_draft.bend;
+    fm_vel_sens = cg_draft.vel;
+    fa_base = cg_draft.base;
+    fa_last_sl = (int16_t)FMINI_OWN;
+    cg_voice_forced = 0;
+    cg_base_wait = 0;
+    cg_hash0 = 0;                                         /* (shown edited: the dot) */
+    cg_dirty = 1;
+}
+
 /* ------------------------------------------------------------ buttons --- */
-/* CG_BTN: PATCH PARA CHORD SCALE NOTE REPEAT BT (bits 0..5) */
+/* CG_BTN: PATCH PARA CHORD SCALE NOTE REPEAT BT (bits 0..5). 2.6.10 (the owner's choice "A"): a tap is AURA Keys' own
+ * (PATCH FILT, PARA FILT / PRESET SETTINGS, SCALE OSC / MIX, CHORD F.ENV / A.ENV, NOTE REPEAT CTRL: the press handed to
+ * fa_buttons when let go), a hold is ours: PATCH the pads' mode, PARA the TEMPO screen (on it: a tap taps the tempo, a
+ * hold the click), SCALE the chords' screen, CHORD the chords on / off, NOTE REPEAT the effects on the pads (let go
+ * with no pad struck: locked, a tap unlocks). BT: the save options (held in the setlist: the song) */
 static const uint8_t CG_BTN[6] = {B_HOME, B_EDIT, B_ENV, B_SCL, B_LFO, B_SAVE};
 static uint8_t cg_para_tapped;                            /* PARA's press was a tap of the TEMPO screen */
 static void cg_ok(void);
-
-static void cg_page_next(void)                            /* PATCH: CTRL OSC MIX FILT F.ENV A.ENV, PRESET (settings), round */
-{
-    uint32_t pg = fa_gl == 7u ? 99u : fa_page;
-    cg_close_old();
-    cg_scr = CG_NONE;
-    cg_sl_view = 0;
-    if (pg == 99u || pg >= 6u)
-        fa_goto(0);
-    else if (pg == 5u) {
-        fa_goto(3);                                       /* PRESET SETTINGS lives over FILT */
-        fa_gl = 7u;
-        fmg_cur[7] = 0;
-    } else
-        fa_goto(pg + 1u);
-}
 static void cg_metro_toggle(void)
 {
     cg_metro_on = (uint8_t)!cg_metro_on;
-    cg_say(cg_metro_on ? (cg_vis ? "METR\xD4NOMO VISUAL" : "METR\xD4NOMO ON") : "METR\xD4NOMO OFF");
+    cg_say(cg_metro_on ? (cg_vis ? "CLICK VISUAL" : "CLICK ON") : "CLICK OFF");
 }
+static int cg_question(void) { return cg_scr == CG_SAVE || cg_scr == CG_FULL || cg_scr == CG_SLEDIT; }
 
-/* the presses of the buttons CG_BTN handles are taken out of `pressed` (AURA's handlers do not see them) */
 static uint32_t cg_buttons(uint32_t pressed)
 {
-    uint32_t i, mine = 0, held;
+    uint32_t i, mine = 0, held, give = 0;
     if (!cg_on)
         return pressed;
     for (i = 0; i < 6u; i++)
@@ -536,13 +568,11 @@ static uint32_t cg_buttons(uint32_t pressed)
         fa_tp_tap();
         return pressed & ~mine;
     }
-    /* another button (GLOBE, ARP, SEQ, PLAY, REC, FX, OCT): a question or a screen of ours closes first */
+    /* another button (GLOBE, ARP, SEQ, PLAY, REC, FX, OCT): a screen of ours closes first */
     if (pressed & ~mine) {
         uint32_t play = (pressed >> panel.btn[B_PLAY]) & 1u;
-        if (cg_scr == CG_SAVE || cg_scr == CG_ASK || cg_scr == CG_FULL || cg_scr == CG_SLEDIT || cg_scr == CG_PADS ||
-            cg_scr == CG_SET || cg_scr == CG_TEMPO || cg_scr == CG_CHORD)
-            if (!(play && cg_scr == CG_TEMPO))            /* (PLAY on the TEMPO screen: it stays) */
-                cg_close();
+        if (cg_scr && cg_scr != CG_FXMAP && !(play && cg_scr == CG_TEMPO))
+            cg_close();
         if (play && !song.playing && cg_cin && !cg_cin_left && transport_req != 1u) {   /* PLAY with a count-in */
             cg_cin_req = cg_cin;
             pressed &= ~(1u << panel.btn[B_PLAY]);
@@ -559,67 +589,62 @@ static uint32_t cg_buttons(uint32_t pressed)
             cg_down |= (uint8_t)bit;
             cg_done &= (uint8_t)~bit;
             cg_t0[i] = fm1_ms;
-            cg_para_tapped = 0;
-            if (i == 1u && cg_scr == CG_TEMPO) {          /* PARA on the TEMPO screen: a tap of the tempo, at the press */
-                fa_tp_tap();
-                cg_para_tapped = 1;
-            } else if (i == 3u) {                         /* SCALE: the key (the chords' screen), again: closes */
-                if (cg_scr == CG_CHORD)
-                    cg_close();
-                else
-                    cg_open(CG_CHORD, 0);
-                cg_done |= (uint8_t)bit;
-            } else if (i == 4u) {                         /* NOTE REPEAT: the effects on the pads while held */
-                cg_nr_used = 0;
-                if (cg_scr != CG_FXMAP)
-                    cg_open(CG_FXMAP, 0);
-            } else if (i == 5u) {
-                if (cg_scr == CG_SAVE || cg_scr == CG_ASK || cg_scr == CG_FULL || cg_scr == CG_SLEDIT) {
-                    cg_done |= (uint8_t)bit;              /* BT in a question: its OK (below, cg_ok) */
-                    cg_down &= (uint8_t)~bit;
-                    cg_ok();
+            if (i == 1u) {
+                cg_para_tapped = 0;
+                if (cg_scr == CG_TEMPO) {                 /* PARA on the TEMPO screen: a tap of the tempo, at the press */
+                    fa_tp_tap();
+                    cg_para_tapped = 1;
                 }
+            } else if (i == 4u)
+                cg_nr_used = 0;
+            else if (i == 5u && cg_question()) {          /* BT in a question: its OK */
+                cg_done |= (uint8_t)bit;
+                cg_down &= (uint8_t)~bit;
+                cg_ok();
             }
         }
         held = (fm1_in.buttons >> b) & 1u;
         if (!(cg_down & bit))
             continue;
-        if (!held) {                                      /* released: a tap (the hold did not act) */
+        if (!held) {                                      /* let go */
             cg_down &= (uint8_t)~bit;
-            if (cg_done & bit) {
+            if (cg_done & bit) {                          /* .. after a hold */
                 if (i == 0u && cg_scr == CG_PADS)
                     cg_close();                           /* PATCH let go: the pads' mode chosen */
-                if (i == 4u && cg_scr == CG_FXMAP && !cg_fx_lock)
-                    cg_close();
+                if (i == 4u) {                            /* NOTE REPEAT let go: no pad struck = locked */
+                    if (!cg_nr_used && !cg_fx_lock) {
+                        cg_fx_lock = 1;
+                        cg_open(CG_FXMAP, 0);
+                        cg_say("EFEITOS TRAVADOS");
+                    } else if (!cg_fx_lock && cg_scr == CG_FXMAP)
+                        cg_close();
+                }
                 continue;
             }
-            switch (i) {
-            case 0:                                       /* PATCH: the next page */
-                cg_page_next();
-                break;
-            case 1:                                       /* PARA: the TEMPO screen, the first tap counted */
+            switch (i) {                                  /* a tap */
+            case 1:
                 if (cg_para_tapped)
                     break;
-                cg_open(CG_TEMPO, 0);
-                fa_tp_n = 0;
-                fa_tp_tap();
-                break;
-            case 2:                                       /* CHORD: the chords on / off */
-                cg_ch_on = (uint8_t)!cg_ch_on;
-                cg_cfg_dirty = 1;
-                cg_cfg_save();
-                panic_req |= 1u;
-                cg_say(cg_ch_on ? "ACORDES ON" : "ACORDES OFF");
-                break;
-            case 4:                                       /* NOTE REPEAT tapped: the effects lock on the pads (again: off) */
-                if (cg_nr_used && !cg_fx_lock) {
+                /* fall through */
+            case 0:
+            case 2:
+            case 3:
+                if (cg_scr && cg_scr != CG_FXMAP)
                     cg_close();
-                    break;
-                }
-                cg_fx_lock = (uint8_t)!cg_fx_lock;
-                if (cg_fx_lock)
-                    cg_open(CG_FXMAP, 0);
-                else
+                if (i == 0u)
+                    cg_sl_view = 0;                       /* (in the setlist: the sound's pages) */
+                give |= 1u << b;                          /* AURA Keys' own */
+                break;
+            case 4:
+                if (cg_fx_lock) {                         /* locked: a tap unlocks */
+                    cg_fx_lock = 0;
+                    cg_close();
+                    cg_say("EFEITOS SOLTOS");
+                } else if (!cg_nr_used) {
+                    if (cg_scr == CG_FXMAP)
+                        cg_close();
+                    give |= 1u << b;                      /* CTRL */
+                } else if (cg_scr == CG_FXMAP)
                     cg_close();
                 break;
             case 5:                                       /* BT: the save options */
@@ -633,20 +658,32 @@ static uint32_t cg_buttons(uint32_t pressed)
         }
         if (cg_done & bit)
             continue;
-        if ((uint32_t)(fm1_ms - cg_t0[i]) < (i == 1u ? 600u : 450u))
+        if ((uint32_t)(fm1_ms - cg_t0[i]) < 450u)
             continue;
         cg_done |= (uint8_t)bit;                          /* held long enough: the hold */
         switch (i) {
-        case 0:                                           /* PATCH held: the pads' mode, while held */
+        case 0:                                           /* PATCH: the pads' mode, while held */
             cg_open(CG_PADS, 0);
             break;
-        case 1:                                           /* PARA held: the metronome on / off */
-            cg_metro_toggle();
+        case 1:                                           /* PARA: the TEMPO screen; on it, the click */
+            if (cg_scr == CG_TEMPO)
+                cg_metro_toggle();
+            else
+                cg_open(CG_TEMPO, 0);
             break;
-        case 2:                                           /* CHORD held: the chords' screen */
-            cg_open(CG_CHORD, 2);
+        case 2:                                           /* CHORD: the chords on / off */
+            cg_ch_on = (uint8_t)!cg_ch_on;
+            cg_cfg_dirty = 1;
+            cg_cfg_save();
+            panic_req |= 1u;
+            cg_say(cg_ch_on ? "ACORDES ON" : "ACORDES OFF");
             break;
-        case 4:                                           /* NOTE REPEAT held: momentary (released: the map closes) */
+        case 3:                                           /* SCALE: the chords' screen */
+            cg_open(CG_CHORD, 0);
+            break;
+        case 4:                                           /* NOTE REPEAT: the effects' map while held */
+            if (cg_scr != CG_FXMAP)
+                cg_open(CG_FXMAP, 0);
             break;
         case 5:                                           /* BT held in the setlist: edit the song */
             if (cg_in_setlist())
@@ -656,14 +693,14 @@ static uint32_t cg_buttons(uint32_t pressed)
             break;
         }
     }
-    return pressed & ~mine;
+    return (pressed & ~mine) | give;
 }
 
 /* BT in a question: its OK */
 static void cg_ok(void)
 {
     uint32_t cur = fa_cur_slot();
-    if (cg_scr == CG_SAVE) {                              /* SALVAR / CÓPIA / NOME */
+    if (cg_scr == CG_SAVE) {                              /* SALVAR / CÓPIA / RECUPERAR / NOME */
         if (cg_pick == 0u) {
             if (cur < FMINI_NFACTORY) {
                 cg_say("F\xC1" "BRICA: S\xD3 C\xD3PIA");
@@ -673,55 +710,35 @@ static void cg_ok(void)
             cg_scr = CG_NONE;
         } else if (cg_pick == 1u)
             cg_do_copy();
-        else {
-            cg_scr = CG_NONE;                             /* NOME: AURA's dialog (the slot and the name) */
-            fa_sv_open();
-        }
-    } else if (cg_scr == CG_ASK) {                        /* SALVAR / CÓPIA / DESCARTAR, then the change */
-        if (cg_pick == 0u) {
-            if (cur < FMINI_NFACTORY) {
-                cg_say("F\xC1" "BRICA: S\xD3 C\xD3PIA");
+        else if (cg_pick == 2u) {
+            if (!cg_draft.ok) {
+                cg_say("SEM RASCUNHO");
                 return;
             }
-            if (cg_write(cur, ENGINES[ENGI_FMINI]->presets[cur].name) == 0) {
-                cg_scr = CG_NONE;
-                cg_after();
-            }
-        } else if (cg_pick == 1u)
-            cg_do_copy();
-        else {
+            cg_draft_back();
             cg_scr = CG_NONE;
-            cg_after();
+            cg_say("RASCUNHO DE VOLTA");
+        } else {
+            cg_scr = CG_NONE;                             /* NOME: AURA's dialog (the slot and the name) */
+            fa_sv_open();
         }
     } else if (cg_scr == CG_FULL) {                       /* MEMÓRIA CHEIA: write over the slot chosen */
         char nm[13];
         cg_copy_name(nm, ENGINES[ENGI_FMINI]->presets[cur].name);
-        if (cg_write(cg_full_slot, nm) == 0 && cg_full_copy == 2u)
-            cg_after();
+        cg_write(cg_full_slot, nm);
         cg_scr = CG_NONE;
-        cg_goto = -1;
     } else if (cg_scr == CG_SLEDIT)
         cg_sl_edit_save();
     ui.force = 1;
 }
 
-/* fa_preset's way in (PRESETS, < / >, a pad): a change with the sound edited asks first (not in the setlist) */
+/* fa_preset's way in (PRESETS, < / >, a pad): an edited sound left is kept as the draft; the change goes on */
 static int cg_preset_hook(int32_t s)
 {
-    uint32_t cur, m, nx;
-    int32_t i;
-    if (!cg_on || cg_bypass || fa_sv || !cg_dirty || cg_in_setlist())
-        return 0;
-    cur = fa_cur_slot();
-    m = fb_count();
-    i = ((int32_t)cur % (int32_t)m + s) % (int32_t)m;
-    nx = (uint32_t)(i < 0 ? i + (int32_t)m : i);
-    if (nx == cur)
-        return 0;
-    cg_open(CG_ASK, 0);
-    cg_goto = (int16_t)nx;
-    cg_pick = cur < FMINI_NFACTORY ? 1u : 0u;
-    return 1;
+    (void)s;
+    if (cg_on && cg_dirty && !fa_sv)
+        cg_draft_keep();
+    return 0;
 }
 
 /* the pads (fa_smk_input): 1 = taken here */
@@ -747,9 +764,12 @@ static int cg_pad_hits(uint32_t hits)
             }
         return 1;
     }
-    if (cg_pad_isr == 2u) {                               /* the effects (seq.c): a pad struck holds NOTE REPEAT's tap */
-        if (hits)
+    if (cg_pad_isr == 2u) {                               /* the effects (seq.c) */
+        if (hits) {
             cg_nr_used = 1;
+            if (cg_scr != CG_FXMAP)
+                cg_open(CG_FXMAP, 0);
+        }
         return 1;
     }
     if (cg_padmode == 1u)                                 /* the kit (seq.c) */
@@ -766,10 +786,17 @@ static int cg_pad_hits(uint32_t hits)
     }
     return 0;
 }
-/* < / > (fa_smk_input): in the setlist the songs; 1 = taken */
+static void cg_arrow(int32_t d);                          /* (below: < / > in a screen of ours) */
+/* < / > (fa_smk_input): in a screen of ours its pages or options; in the setlist the songs; 1 = taken */
 static int cg_lr(int32_t d)
 {
-    if (!cg_on || !cg_in_setlist() || !d || fa_sv || cg_scr == CG_SLEDIT)
+    if (!cg_on || !d || fa_sv)
+        return 0;
+    if (cg_scr && cg_scr != CG_FXMAP && cg_scr != CG_PADS) {
+        cg_arrow(d);
+        return 1;
+    }
+    if (!cg_in_setlist())
         return 0;
     cg_sl_step(d);
     return 1;
@@ -782,37 +809,35 @@ static uint32_t cg_wrap(uint32_t v, int32_t s, uint32_t n)
     int32_t r = ((int32_t)(v % n) + s) % (int32_t)n;
     return (uint32_t)(r < 0 ? r + (int32_t)n : r);
 }
-static void cg_tempo_turn(uint32_t row, int32_t s)
+/* TEMPO's cards (K2..K5): page 0 SOM COMPASSO SUBDIVISÃO CONTAGEM, page 1 ACENTO VOLUME VISUAL CLOCK; K7 the BPM */
+static void cg_tempo_turn(uint32_t card, int32_t s)
 {
-    switch (row) {
-    case 0: fa_tp_turn(s); break;
-    case 1: cg_click_snd = (uint8_t)cg_wrap(cg_click_snd, s, 4); break;
-    case 2: cg_meter = (uint8_t)cg_wrap(cg_meter, s, 4); break;
-    case 3: cg_sub = (uint8_t)cg_wrap(cg_sub, s, 4); break;
-    case 4: cg_cin = (uint8_t)cg_step(cg_cin, s, 0, 2); break;
-    case 5: cg_acc ^= 1u; break;
-    case 6: cg_click_vol = (uint8_t)clamp((int32_t)cg_click_vol + (s > 0 ? 5 : -5), 0, 100); break;
-    case 7: cg_vis ^= 1u; break;
-    default: cg_metro_toggle(); break;
+    switch (card) {
+    case 0: cg_click_snd = (uint8_t)cg_wrap(cg_click_snd, s, 4); break;
+    case 1: cg_meter = (uint8_t)cg_wrap(cg_meter, s, 4); break;
+    case 2: cg_sub = (uint8_t)cg_wrap(cg_sub, s, 4); break;
+    case 3: cg_cin = (uint8_t)cg_step(cg_cin, s, 0, 2); break;
+    case 4: cg_acc ^= 1u; break;
+    case 5: cg_click_vol = (uint8_t)clamp((int32_t)cg_click_vol + s * 5, 0, 100); break;
+    case 6: cg_vis ^= 1u; break;
+    default: cg_clk_out ^= 1u; break;
     }
     cg_cfg_dirty = 1;
 }
-#define CG_TEMPO_N 9u
-static void cg_chord_turn(uint32_t row, int32_t s)
+/* ACORDES' cards (K2..K5): TIPO POSIÇÃO OITAVA BAIXO; K7 the key, < > (or K6) the scale */
+static void cg_chord_turn(uint32_t card, int32_t s)
 {
-    switch (row) {
-    case 0: cg_root = (uint8_t)cg_wrap(cg_root, s, 12); break;
-    case 1: cg_scale = CG_SCALES[cg_wrap(cg_scale_i(), s, 5)]; break;
-    case 2: cg_ch_type = (uint8_t)cg_wrap(cg_ch_type, s, 9); break;
-    case 3: cg_ch_pos = (uint8_t)cg_wrap(cg_ch_pos, s, 4); break;
-    case 4: cg_ch_oct = (int8_t)cg_step(cg_ch_oct, s, -2, 2); break;
-    case 5: cg_ch_bass ^= 1u; break;
-    default: cg_ch_on ^= 1u; break;
+    switch (card) {
+    case 0: cg_ch_type = (uint8_t)cg_wrap(cg_ch_type, s, 9); break;
+    case 1: cg_ch_pos = (uint8_t)cg_wrap(cg_ch_pos, s, 4); break;
+    case 2: cg_ch_oct = (int8_t)cg_step(cg_ch_oct, s, -2, 2); break;
+    case 3: cg_ch_bass ^= 1u; break;
+    case 4: cg_root = (uint8_t)cg_wrap(cg_root, s, 12); break;
+    default: cg_scale = CG_SCALES[cg_wrap(cg_scale_i(), s, 5)]; break;
     }
     panic_req |= 1u;                                      /* (the chords held end where they started) */
     cg_cfg_dirty = 1;
 }
-#define CG_CHORD_N 7u
 static void cg_set_turn(uint32_t row, int32_t s)
 {
     (void)s;
@@ -894,30 +919,23 @@ static int cg_input(void)
     }
     if (cg_scr == CG_NONE || cg_scr == CG_FXMAP || cg_scr == CG_PADS)
         return 0;
-    for (k = 0; k < 4u; k++)                              /* the knobs: a screen's shortcut rows */
+    for (k = 0; k < 4u; k++)                              /* K2..K5: the screen's four cards */
         if ((s = panel_enc(EN_K1 + k)) != 0) {
             if (cg_scr == CG_TEMPO)
-                cg_tempo_turn(k + 1u, s), cg_row = (uint8_t)(k + 1u);
+                cg_tempo_turn(k + 4u * cg_page, s);
             else if (cg_scr == CG_CHORD)
-                cg_chord_turn(k + 2u, s), cg_row = (uint8_t)(k + 2u);
-            else if (cg_scr == CG_SLEDIT && k == 0u)
+                cg_chord_turn(k, s);
+            else if (cg_scr == CG_SLEDIT && k == 0u)      /* (K2: the letter) */
                 cg_sl_pos = (uint8_t)cg_wrap(cg_sl_pos, s, 16);
         }
-    if ((s = panel_enc(EN_SELECT)) != 0) {
-        uint32_t n = cg_scr == CG_TEMPO ? CG_TEMPO_N : cg_scr == CG_CHORD ? CG_CHORD_N : cg_scr == CG_SET ? CG_SET_N :
-                     cg_scr == CG_SLEDIT ? 4u : 0u;
-        if (n)
-            cg_row = (uint8_t)cg_wrap(cg_row, s, n);
-        if (cg_scr == CG_SLEDIT)
-            cg_sl_pos = 0;
-    }
-    if ((s = panel_enc(EN_ALGO)) != 0) {
+    if ((s = panel_enc(EN_SELECT)) != 0)                  /* K6: as < / > */
+        cg_arrow(s);
+    if ((s = panel_enc(EN_ALGO)) != 0) {                  /* K7: the big value, or the line's */
         switch (cg_scr) {
-        case CG_TEMPO: cg_tempo_turn(cg_row, s); break;
-        case CG_CHORD: cg_chord_turn(cg_row, s); break;
+        case CG_TEMPO: fa_tp_turn(s); break;
+        case CG_CHORD: cg_chord_turn(4, s); break;
         case CG_SET: cg_set_turn(cg_row, s); break;
-        case CG_SAVE:
-        case CG_ASK: cg_pick = (uint8_t)cg_wrap(cg_pick, s, 3); break;
+        case CG_SAVE: cg_pick = (uint8_t)cg_wrap(cg_pick, s, 4); break;
         case CG_FULL:
             cg_full_slot = (uint8_t)(FMINI_NFACTORY + cg_wrap(cg_full_slot - FMINI_NFACTORY, s, FMINI_NSLOT - FMINI_NFACTORY));
             break;
@@ -927,7 +945,7 @@ static int cg_input(void)
             else if (cg_row == 1u)
                 cg_sl_tmp.slot = (uint8_t)cg_wrap(cg_sl_tmp.slot, s, fb_count());
             else if (cg_row == 2u)
-                cg_sl_tmp.bpm = (uint16_t)clamp((int32_t)(cg_sl_tmp.bpm ? cg_sl_tmp.bpm : song.g[G_BPM]) + (s > 0 ? 1 : -1),
+                cg_sl_tmp.bpm = (uint16_t)clamp((int32_t)(cg_sl_tmp.bpm ? cg_sl_tmp.bpm : song.g[G_BPM]) + s,
                                                GP[G_BPM].min, GP[G_BPM].max);
             else
                 cg_text_turn(cg_sl_tmp.note, cg_sl_pos, s);
@@ -937,6 +955,22 @@ static int cg_input(void)
     }
     (void)panel_enc(EN_PRESET);
     return 1;
+}
+/* < / > (and K6) in a screen of ours: TEMPO its page, ACORDES the scale, the options, the lines */
+static void cg_arrow(int32_t d)
+{
+    switch (cg_scr) {
+    case CG_TEMPO: cg_page ^= 1u; break;
+    case CG_CHORD: cg_chord_turn(5, d); break;
+    case CG_SAVE: cg_pick = (uint8_t)cg_wrap(cg_pick, d, 4); break;
+    case CG_FULL:
+        cg_full_slot = (uint8_t)(FMINI_NFACTORY + cg_wrap(cg_full_slot - FMINI_NFACTORY, d, FMINI_NSLOT - FMINI_NFACTORY));
+        break;
+    case CG_SET: cg_row = (uint8_t)cg_wrap(cg_row, d, CG_SET_N); break;
+    case CG_SLEDIT: cg_row = (uint8_t)cg_wrap(cg_row, d, 4); cg_sl_pos = 0; break;
+    default: break;
+    }
+    ui.force = 1;
 }
 
 /* ------------------------------------------------------------ frames --- */
@@ -983,129 +1017,159 @@ static int cg_pop(void)                                   /* a screen of ours co
         return 1;
     return cg_in_setlist() && cg_sl_view;
 }
-static void cg_row_s(int32_t y, const char *lb, const char *val, int hot)   /* a small row (13 px) */
+/* 2.6.10's pattern: a title, the big value (K7), four cards in the knobs' order (K2..K5), a line of keys */
+static const aafont_t *cg_fit(const char *t, int32_t w)   /* the largest face the text fits in */
 {
+    if (text_w(&AF_N, t) <= w)
+        return &AF_N;
+    if (text_w(&AF_M, t) <= w)
+        return &AF_M;
+    return text_w(&AF_S, t) <= w ? &AF_S : &AF_X;
+}
+static void cg_cards(int32_t y, const char *const lb[4], const char *const val[4], int32_t hot)
+{
+    uint32_t i;
+    for (i = 0; i < 4u; i++) {
+        int32_t x = 10 + (int32_t)i * 56, w = 52, cx = x + w / 2;
+        int on = hot == (int32_t)i;
+        uint16_t bg = on ? fa_mix(FA_PAN, FA_OR, 70u) : FA_PAN;
+        char k[3] = {'K', (char)('2' + i), 0};
+        const aafont_t *f = cg_fit(val[i], w - 4);
+        cv_rect(x, y, w, 62, bg);
+        fa_pc_text(cx, y + 8 + (20 - fa_cap_h(f)) / 2, f, val[i], FA_WH, bg);
+        fa_pc_text(cx, y + 36, cg_fit(lb[i], w - 4) == &AF_N || cg_fit(lb[i], w - 4) == &AF_M ? &AF_S : &AF_X, lb[i], FA_MU, bg);
+        fa_pc_text(cx, y + 50, &AF_X, k, FA_DIM, bg);
+    }
+}
+static void cg_line(int32_t y, const char *lb, const char *val, int hot)   /* a list line (22 px), big letters */
+{
+    uint16_t bg = hot ? fa_mix(FA_POP, FA_OR, 60u) : FA_POP;
     if (hot)
-        cv_rect(16, y - 2, 208, 13, fa_mix(FA_POP, FA_OR, 60u));
-    fa_pl_text(22, y, &AF_S, lb, hot ? FA_OR : FA_CR, hot ? fa_mix(FA_POP, FA_OR, 60u) : FA_POP);
-    cv_text_r(218, y - fa_cap_y(&AF_S), &AF_S, val, hot ? FA_OR : FA_CR, hot ? fa_mix(FA_POP, FA_OR, 60u) : FA_POP);
+        cv_rect(12, y - 4, 216, 24, bg);
+    fa_pl_text(20, y, &AF_M, lb, hot ? FA_OR : FA_CR, bg);
+    cv_text_r(220, y - fa_cap_y(&AF_M), &AF_M, val, hot ? FA_OR : FA_WH, bg);
 }
 static void cg_box(int32_t x, int32_t y, int32_t w, int32_t h, const char *s, int sel, int dim)
 {
-    uint16_t bg = FA_POP;
-    cv_rect(x, y, w, h, sel ? FA_OR : FA_LINE);
-    if (!sel)
-        cv_rect(x + 2, y + 2, w - 4, h - 4, bg);
-    {   const aafont_t *f = text_w(&AF_S, s) <= w - 8 ? &AF_S : &AF_X;
-        fa_pc_text(x + w / 2, y + h / 2 - fa_cap_h(f) / 2, f, s, sel ? FA_INK : dim ? FA_DIM : FA_CR, sel ? FA_OR : bg);
-    }
+    uint16_t bg = sel ? FA_OR : FA_PAN;
+    const aafont_t *f = cg_fit(s, w - 8);
+    cv_rect(x, y, w, h, bg);
+    fa_pc_text(x + w / 2, y + h / 2 - fa_cap_h(f) / 2, f, s, sel ? FA_INK : dim ? FA_DIM : FA_WH, bg);
 }
 static void cg_frame_t(const char *title, const char *right, int right_on)
 {
-    cv_rect(6, 20, 228, 192, FA_OR);
-    cv_rect(8, 22, 224, 188, FA_POP);
-    fa_pl_text(18, 30, &AF_M, title, FA_CR, FA_POP);
+    cv_rect(0, 0, 240, 212, FA_POP);
+    fa_pl_text(12, 8, &AF_N, title, FA_WH, FA_POP);
     if (right)
-        cv_text_r(222, 32 - fa_cap_y(&AF_S), &AF_S, right, right_on ? FA_OR : FA_MU, FA_POP);
+        cv_text_r(228, 13 - fa_cap_y(&AF_M), &AF_M, right, right_on ? FA_OR : FA_MU, FA_POP);
+    cv_rect(0, 211, 240, 1, FA_SEP);
 }
-static void cg_hint(const char *s) { fa_pc_text(120, 197, &AF_X, s, FA_MU, FA_POP); }
+static void cg_hint(const char *s) { fa_pc_text(120, 196, &AF_S, s, FA_MU, FA_POP); }
+static void cg_hint2(const char *a, const char *b)       /* the keys line: left, right (GLOBE goes back: always) */
+{
+    fa_pl_text(12, 194, &AF_S, a, FA_MU, FA_POP);
+    cv_text_r(228, 194 - fa_cap_y(&AF_S), &AF_S, b, FA_MU, FA_POP);
+}
 
 static void cg_draw_tempo(void)
 {
-    static const char *const SND[4] = {"ARO", "BIP", "COWBELL", "CHIMBAL"};
+    static const char *const SND[4] = {"ARO", "BIP", "COWB.", "CHIMB."};
     static const char *const MET[4] = {"2/4", "3/4", "4/4", "6/8"};
-    static const char *const SUB[4] = {"1/4", "1/8", "1/16", "TERCINA"};
-    static const char *const CIN[3] = {"OFF", "1 COMP.", "2 COMP."};
+    static const char *const SUB[4] = {"1/4", "1/8", "1/16", "TERC."};
+    static const char *const CIN[3] = {"OFF", "1", "2"};
+    static const char *const L0[4] = {"SOM", "COMPASSO", "SUBDIV.", "CONTAGEM"};
+    static const char *const L1[4] = {"ACENTO 1", "VOLUME", "VISUAL", "CLOCK"};
     static const uint8_t BEATS[4] = {2, 3, 4, 6};
-    char b[12];
+    char b[8], vol[6];
+    const char *v[4];
     uint32_t i, n = BEATS[cg_meter & 3u], lit = 99u;
+    int32_t w;
     cg_frame_t("TEMPO", cg_metro_on ? "CLICK ON" : "CLICK OFF", cg_metro_on);
     fmt_int(b, song.g[G_BPM]);
-    if (cg_row == 0u)
-        cv_rect(16, 44, 208, 38, fa_mix(FA_POP, FA_OR, 60u));
-    fa_pc_text(96, 50, &AF_L, b, FA_OR, cg_row == 0u ? fa_mix(FA_POP, FA_OR, 60u) : FA_POP);
-    fa_pl_text(96 + text_w(&AF_L, b) / 2 + 8, 62, &AF_S, "BPM", FA_CR, cg_row == 0u ? fa_mix(FA_POP, FA_OR, 60u) : FA_POP);
-    if (cg_metro_on && (uint32_t)(fm1_ms - cg_beat_ms) < 400u)   /* the beat in the bar: a dot each, the one now lit */
+    w = text_w(&AF_H, b) <= 200 && b[0] ? text_w(&AF_L, b) : 0;
+    (void)w;
+    fa_pc_text(108, 44, &AF_L, b, FA_OR, FA_POP);
+    fa_pl_text(108 + text_w(&AF_L, b) / 2 + 6, 58, &AF_S, "BPM", FA_WH, FA_POP);
+    if (cg_metro_on && (uint32_t)(fm1_ms - cg_beat_ms) < 400u)   /* the bar's beats: a bar each, the one now lit */
         lit = cg_mt_i / (cg_sub == 1u ? 2u : cg_sub == 2u ? 4u : cg_sub == 3u ? 3u : 1u);
     for (i = 0; i < n; i++)
-        cv_rect(120 - (int32_t)n * 9 + (int32_t)i * 18 + 4, 87, 10, 4, i == lit ? FA_OR : FA_LINE);
-    cg_row_s(97, "SOM", SND[cg_click_snd & 3u], cg_row == 1u);
-    cg_row_s(110, "COMPASSO", MET[cg_meter & 3u], cg_row == 2u);
-    cg_row_s(123, "SUBDIVIS\xC3O", SUB[cg_sub & 3u], cg_row == 3u);
-    cg_row_s(136, "CONTAGEM", CIN[cg_cin % 3u], cg_row == 4u);
-    cg_row_s(149, "ACENTO NO 1", cg_acc ? "ON" : "OFF", cg_row == 5u);
-    fmt_int(b, cg_click_vol);
-    cg_row_s(162, "VOLUME", b, cg_row == 6u);
-    cg_row_s(175, "MODO VISUAL", cg_vis ? "ON" : "OFF", cg_row == 7u);
-    if (cg_row == 8u)
-        cg_hint("K7: CLICK LIGA / DESLIGA");
-    else
-        cg_hint("TOQUE PARA NO TEMPO \xB7 K6 LINHA \xB7 K7 MUDA");
+        cv_rect(120 - (int32_t)n * 11 + (int32_t)i * 22 + 3, 90, 16, 5, i == lit ? FA_OR : FA_LINE);
+    if (cg_page == 0u) {
+        v[0] = SND[cg_click_snd & 3u]; v[1] = MET[cg_meter & 3u]; v[2] = SUB[cg_sub & 3u]; v[3] = CIN[cg_cin % 3u];
+        cg_cards(110, L0, v, -1);
+    } else {
+        fmt_int(vol, cg_click_vol);
+        v[0] = cg_acc ? "ON" : "OFF"; v[1] = vol; v[2] = cg_vis ? "ON" : "OFF"; v[3] = cg_clk_out ? "SAI" : "OFF";
+        cg_cards(110, L1, v, -1);
+    }
+    cg_hint2("K7 BPM", cg_page ? "< > P\xC1GINA 2/2" : "< > P\xC1GINA 1/2");
+    fa_pc_text(120, 178, &AF_X, "TOQUE PARA NO TEMPO \xB7 SEGURE PARA: CLICK", FA_DIM, FA_POP);
 }
 static void cg_draw_chord(void)
 {
-    char b[24], nm[16];
-    uint32_t i, root = 0, sev = cg_ch_type == 1u;
+    static const char *const L[4] = {"TIPO", "POSI\xC7\xC3O", "OITAVA", "BAIXO"};
+    static const char *const POS[4] = {"FECH.", "ABERTA", "1\xAA INV", "2\xAA INV"};
+    char b[24], nm[16], oc[4];
+    const char *v[4];
+    uint32_t i;
     cg_frame_t("ACORDES", cg_ch_on ? "ON" : "OFF", cg_ch_on);
     str_cpy(b, "tom ", 24);
     str_cpy(b + 4, CG_NOTE[cg_root % 12u], 4);
     str_cpy(b + str_len(b), " ", 2);
     str_cpy(b + str_len(b), cg_scale == 2u ? "menor" : cg_scale == 1u ? "maior" : CG_SCALE_NAME[cg_scale_i()], 14);
-    fa_pl_text(18, 46, &AF_S, b, FA_MU, FA_POP);
-    if (chord_last[0].n && chord_last[0].mask) {          /* the last chord played, large, and its notes */
-        cg_chord_name(nm, chord_last[0].root, chord_last[0].mask);
-        fa_pc_text(120, 60, &AF_L, nm, FA_OR, FA_POP);
+    fa_pl_text(12, 40, &AF_M, b, FA_MU, FA_POP);
+    if (chord_last[0].n && chord_last[0].mask) {          /* the last chord: its root large, the rest of its name beside */
+        uint32_t r = chord_last[0].root % 12u, rl = str_len(CG_NOTE[r]);
+        int32_t wr, wq, x;
+        cg_chord_name(nm, r, chord_last[0].mask);
+        wr = text_w(&AF_L, CG_NOTE[r]);
+        wq = text_w(&AF_N, nm + rl);
+        x = 120 - (wr + wq + 2) / 2;
+        fa_pl_text(x, 62, &AF_L, CG_NOTE[r], FA_OR, FA_POP);
+        fa_pl_text(x + wr + 2, 69, &AF_N, nm + rl, FA_OR, FA_POP);
         b[0] = 0;
         for (i = 0; i < chord_last[0].n && i < 4u; i++) {
             if (i)
                 str_cpy(b + str_len(b), " \xB7 ", 4);
             str_cpy(b + str_len(b), CG_NOTE[chord_last[0].note[i] % 12u], 4);
         }
-        fa_pc_text(120, 92, &AF_S, b, FA_CR, FA_POP);
+        cv_text_r(228, 44 - fa_cap_y(&AF_S), &AF_S, b, FA_CR, FA_POP);
     } else
-        fa_pc_text(120, 66, &AF_S, cg_ch_on ? "toque uma tecla" : "CHORD liga os acordes", FA_MU, FA_POP);
-    if (cg_ch_type < 2u) {                                /* CAMPO: the key's chords, degree by degree */
-        int32_t x = 14;
-        for (i = 0; i < 7u; i++) {
-            uint32_t m = cg_degree(i, sev, &root);
-            cg_chord_name(nm, root, m);
-            fa_pl_text(x, 106, &AF_X, nm, FA_CR, FA_POP);
-            x += 30;
-        }
-    }
-    cg_row_s(120, "TOM", CG_NOTE[cg_root % 12u], cg_row == 0u);
-    cg_row_s(133, "ESCALA", CG_SCALE_NAME[cg_scale_i()], cg_row == 1u);
-    cg_row_s(146, "TIPO", CG_CH_NAME[cg_ch_type % 9u], cg_row == 2u);
-    cg_row_s(159, "POSI\xC7\xC3O", CG_POS_NAME[cg_ch_pos & 3u], cg_row == 3u);
-    b[0] = cg_ch_oct > 0 ? '+' : cg_ch_oct < 0 ? '-' : ' ';
-    fmt_int(b + 1, cg_ch_oct < 0 ? -cg_ch_oct : cg_ch_oct);
-    cg_row_s(172, "OITAVA", cg_ch_oct ? b : "0", cg_row == 4u);
-    cg_row_s(185, "BAIXO", cg_ch_bass ? "ON" : "OFF", cg_row == 5u);
-    if (cg_row == 6u)
-        cg_row_s(185, "ACORDES", cg_ch_on ? "ON" : "OFF", 1);
+        fa_pc_text(120, 70, &AF_M, cg_ch_on ? "toque uma tecla" : "segure CHORD: liga", FA_MU, FA_POP);
+    b[0] = cg_ch_oct > 0 ? '+' : cg_ch_oct < 0 ? '-' : 0;
+    oc[0] = 0;
+    fmt_int(oc, cg_ch_oct < 0 ? -cg_ch_oct : cg_ch_oct);
+    if (b[0]) {
+        b[1] = 0;
+        str_cpy(b + 1, oc, 4);
+    } else
+        str_cpy(b, oc, 4);
+    v[0] = CG_CH_NAME[cg_ch_type % 9u]; v[1] = POS[cg_ch_pos & 3u]; v[2] = b; v[3] = cg_ch_bass ? "ON" : "OFF";
+    cg_cards(110, L, v, -1);
+    cg_hint2("K7 TOM", "< > ESCALA");
+    fa_pc_text(120, 178, &AF_X, cg_ch_type < 2u ? "CAMPO: cada tecla, o acorde do tom" : "cada tecla, o mesmo tipo de acorde",
+               FA_DIM, FA_POP);
 }
 static void cg_draw_drum(void)
 {
-    char b[12];
+    static const char *const L[4] = {"AFINA\xC7\xC3O", "DECAY", "TIMBRE", "VOLUME"};
+    char b[4][6];
+    const char *v[4];
     uint32_t p = cg_drum_last < 16u ? cg_drum_last : 9u, ln = cg_lane_of_pad(p), i;
-    static const char *const KN[4] = {"AFINA\xC7\xC3O", "DECAY", "TIMBRE", "VOLUME"};
     cg_frame_t("BATERIA", CG_KIT_NAME[cg_kit & 3u], 1);
-    fa_pc_text(120, 50, CG_PIECE[p][0] && text_w(&AF_N, CG_PIECE[p]) <= 210 ? &AF_N : &AF_M, CG_PIECE[p], FA_OR, FA_POP);
+    fa_pc_text(120, 52, cg_fit(CG_PIECE[p], 220) == &AF_N ? &AF_N : &AF_M, CG_PIECE[p], FA_OR, FA_POP);
     for (i = 0; i < 4u; i++) {
-        int32_t v = i < 3u ? cg_drum_ofs[ln][i] : trk[CG_DRUM_TRK].p[P_LN0 + ln], cx = 38 + (int32_t)i * 55;
-        int32_t ratio = i == 0u ? (v + 12) * 1000 / 24 : i < 3u ? (v + 64) * 1000 / 127 : v * 1000 / 127;
-        fa_ring(cx, 112, 20, 4, ratio, FA_OR, FA_POP);
-        if (i == 0u && v > 0) {
-            b[0] = '+';
-            fmt_int(b + 1, v);
+        int32_t x = i < 3u ? cg_drum_ofs[ln][i] : trk[CG_DRUM_TRK].p[P_LN0 + ln] * 100 / 127;
+        if (i < 3u && x > 0) {
+            b[i][0] = '+';
+            fmt_int(b[i] + 1, x);
         } else
-            fmt_int(b, i == 3u ? v * 100 / 127 : v);
-        fa_pc_text(cx, 108, &AF_S, b, FA_CR, FA_POP);
-        fa_pc_text(cx, 140, &AF_X, KN[i], FA_MU, FA_POP);
+            fmt_int(b[i], x);
+        v[i] = b[i];
     }
-    fa_pc_text(120, 160, &AF_X, "K2-K5 ajustam a pe\xE7" "a que voc\xEA tocou por \xFAltimo", FA_MU, FA_POP);
-    fa_pc_text(120, 176, &AF_X, cg_kit_keys ? "kit tamb\xE9m nas teclas" : "as teclas seguem no preset", FA_MU, FA_POP);
-    cg_hint("K7 TROCA O KIT");
+    cg_cards(110, L, v, -1);
+    cg_hint2("K7 KIT", "PE\xC7" "A: A \xDALTIMA");
+    fa_pc_text(120, 178, &AF_X, cg_kit_keys ? "o kit tamb\xE9m nas teclas" : "as teclas seguem no preset", FA_DIM, FA_POP);
 }
 static const char *const CG_FX_NAME[16] = {"REP 1/8", "REP 1/16", "REP 1/32", "STUTTER", "F. GRAVE", "F. AGUDO",
                                            "FLANGER", "PHASER", "REVERSE", "TAPE STOP", "FREEZE", "GATE", "OITAVA +",
@@ -1127,7 +1191,7 @@ static void cg_draw_fx(void)
         cv_rect(x, y, 50, 28, on ? c : fa_mix(FA_POP, c, 50u));
         fa_pc_text(x + 25, y + 9, &AF_X, CG_FX_NAME[i], on ? FA_RGB(0x14, 0x10, 0x0D) : FA_CR, on ? c : fa_mix(FA_POP, c, 50u));
     }
-    cg_hint(cg_fx_lock ? "NOTE REPEAT DE NOVO DESTRAVA" : "SOLTE NOTE REPEAT: VOLTA AO NORMAL");
+    cg_hint(cg_fx_lock ? "TOQUE NOTE REPEAT: DESTRAVA" : "SOLTE SEM PAD: TRAVA");
 }
 static void cg_draw_pads(void)
 {
@@ -1153,7 +1217,7 @@ static void cg_draw_pads(void)
             cv_text_r(214, y + 11 - fa_cap_y(&AF_S), &AF_S, b, FA_MU, FA_PAN);
         }
     }
-    cg_hint("PADS 1 A 4 ESCOLHEM \xB7 SOLTE PATCH PARA FECHAR");
+    cg_hint("PADS 1 A 4 \xB7 SOLTE PATCH");
 }
 static void cg_name_of(char *d, uint32_t k)
 {
@@ -1163,54 +1227,56 @@ static void cg_name_of(char *d, uint32_t k)
 }
 static void cg_draw_save(void)
 {
-    static const char *const OPT_S[3] = {"SALVAR", "C\xD3PIA", "NOME"};
-    static const char *const OPT_A[3] = {"SALVAR", "C\xD3PIA", "DESCARTAR"};
+    static const char *const OPT[4] = {"SALVAR", "C\xD3PIA", "RECUPERAR", "NOME"};
     char b[24];
     uint32_t i, cur = fa_cur_slot(), fac = cur < FMINI_NFACTORY;
-    int ask = cg_scr == CG_ASK;
-    cg_frame_t(ask ? "VOC\xCA MUDOU ESTE SOM" : "SALVAR", 0, 0);
+    cg_frame_t("SALVAR", 0, 0);
     cg_name_of(b, cur);
-    str_cpy(b + str_len(b), " \xB7", 3);
-    fa_pc_text(120, 52, text_w(&AF_N, b) <= 212 ? &AF_N : &AF_M, b, FA_CR, FA_POP);
-    fa_pc_text(120, 80, &AF_S, fac ? "preset de f\xE1" "brica: s\xF3 c\xF3pia" : "o som foi alterado", FA_MU, FA_POP);
-    for (i = 0; i < 3u; i++)
-        cg_box(13 + (int32_t)i * 72, 100, 70, 34, ask ? OPT_A[i] : OPT_S[i], cg_pick == i, i == 0u && fac);
-    if (ask && cg_goto >= 0) {
-        cg_name_of(b, (uint32_t)cg_goto);
-        fa_pc_text(120, 146, &AF_X, "indo para", FA_MU, FA_POP);
-        fa_pc_text(120, 160, &AF_S, b, FA_CR, FA_POP);
-    } else if (cg_pick == 1u) {
+    if (cg_dirty)
+        str_cpy(b + str_len(b), " \xB7", 3);
+    fa_pl_text(12, 40, cg_fit(b, 216), b, FA_WH, FA_POP);
+    for (i = 0; i < 4u; i++)
+        cg_box(10 + (int32_t)(i % 2u) * 112, 70 + (int32_t)(i / 2u) * 50, 108, 44, OPT[i], cg_pick == i,
+               (i == 0u && fac) || (i == 2u && !cg_draft.ok));
+    if (cg_pick == 0u)
+        fa_pc_text(120, 174, &AF_S, fac ? "f\xE1" "brica: s\xF3 c\xF3pia" : "grava por cima deste preset", FA_MU, FA_POP);
+    else if (cg_pick == 1u) {
         char nm[13];
         cg_copy_name(nm, ENGINES[ENGI_FMINI]->presets[cur].name);
         str_cpy(b, "novo: ", 24);
         str_cpy(b + 6, nm, 13);
-        fa_pc_text(120, 154, &AF_S, b, FA_CR, FA_POP);
-    } else if (cg_pick == 2u && !ask)
-        fa_pc_text(120, 154, &AF_S, "escolher a posi\xE7\xE3o e o nome", FA_MU, FA_POP);
-    cg_hint("K7 ESCOLHE \xB7 BT CONFIRMA \xB7 OUTRO CANCELA");
+        fa_pc_text(120, 174, &AF_S, b, FA_MU, FA_POP);
+    } else if (cg_pick == 2u) {
+        if (cg_draft.ok) {
+            str_cpy(b, "rascunho de ", 24);
+            fa_slot_num(b + 12, cg_draft.base);
+            fa_pc_text(120, 174, &AF_S, b, FA_MU, FA_POP);
+        } else
+            fa_pc_text(120, 174, &AF_S, "nenhum som mexido guardado", FA_MU, FA_POP);
+    } else
+        fa_pc_text(120, 174, &AF_S, "escolher a posi\xE7\xE3o e o nome", FA_MU, FA_POP);
+    cg_hint2("< > ESCOLHE", "BT CONFIRMA");
 }
 static void cg_draw_full(void)
 {
     char b[24];
     cg_frame_t("MEM\xD3RIA CHEIA", 0, 0);
-    fa_pc_text(120, 50, &AF_S, "as 200 posi\xE7\xF5" "es est\xE3o ocupadas", FA_MU, FA_POP);
-    fa_pc_text(120, 66, &AF_S, "gravar a c\xF3pia por cima de:", FA_MU, FA_POP);
+    fa_pc_text(120, 46, &AF_M, "as 200 posi\xE7\xF5" "es est\xE3o ocupadas", FA_MU, FA_POP);
+    fa_pc_text(120, 70, &AF_M, "gravar a c\xF3pia por cima de:", FA_MU, FA_POP);
     cg_name_of(b, cg_full_slot);
-    fa_pc_text(120, 96, text_w(&AF_N, b) <= 212 ? &AF_N : &AF_M, b, FA_RED, FA_POP);
-    fa_pc_text(120, 134, &AF_S, "esse preset ser\xE1 perdido", FA_RED, FA_POP);
-    cg_hint("K7 ESCOLHE \xB7 BT GRAVA \xB7 OUTRO CANCELA");
+    fa_pc_text(120, 100, cg_fit(b, 220), b, FA_RED, FA_POP);
+    fa_pc_text(120, 140, &AF_M, "esse preset ser\xE1 perdido", FA_RED, FA_POP);
+    cg_hint2("< > ESCOLHE", "BT GRAVA");
 }
 static void cg_draw_set(void)
 {
     cg_frame_t("CORING\xC3O", 0, 0);
-    cg_row_s(52, "TEMA", cg_theme ? "PALCO" : "MUM", cg_row == 0u);
-    cg_row_s(70, "KIT NAS TECLAS", cg_kit_keys ? "ON" : "OFF", cg_row == 1u);
-    cg_row_s(88, "PEDAL", cg_pedal ? "PR\xD3XIMA M\xDASICA" : "SUSTAIN", cg_row == 2u);
-    cg_row_s(106, "PALCO NO SETLIST", cg_sl_palco ? "ON" : "OFF", cg_row == 3u);
-    cg_row_s(124, "CLOCK MIDI SAI", cg_clk_out ? "ON" : "OFF", cg_row == 4u);
-    fa_pc_text(120, 150, &AF_X, "PALCO: preto, mais contraste sob luz de show", FA_MU, FA_POP);
-    fa_pc_text(120, 164, &AF_X, "CLOCK: o FM-1 segue o tempo deste teclado", FA_MU, FA_POP);
-    cg_hint("K6 LINHA \xB7 K7 MUDA \xB7 GLOBE VOLTA");
+    cg_line(46, "TEMA", cg_theme ? "PALCO" : "MUM", cg_row == 0u);
+    cg_line(74, "KIT NAS TECLAS", cg_kit_keys ? "ON" : "OFF", cg_row == 1u);
+    cg_line(102, "PEDAL", cg_pedal ? "M\xDASICA" : "SUSTAIN", cg_row == 2u);
+    cg_line(130, "PALCO NO SETLIST", cg_sl_palco ? "ON" : "OFF", cg_row == 3u);
+    cg_line(158, "CLOCK MIDI SAI", cg_clk_out ? "ON" : "OFF", cg_row == 4u);
+    cg_hint2("< > LINHA", "K7 MUDA");
 }
 static void cg_draw_slist(void)
 {
@@ -1276,38 +1342,38 @@ static void cg_draw_sledit(void)
     char b[24];
     uint32_t i;
     int32_t x;
-    cg_frame_t("EDITAR M\xDASICA", 0, 0);
+    cg_frame_t("M\xDASICA", 0, 0);
     fmt_int(b, (int32_t)cg_sl_edit + 1);
-    cv_text_r(222, 32 - fa_cap_y(&AF_S), &AF_S, b, FA_MU, FA_POP);
-    cg_row_s(50, "M\xDASICA", "", cg_row == 0u);
-    x = 22;                                               /* the name, letter by letter, the cursor under its letter */
-    for (i = 0; i < 16u; i++) {
-        char c[2] = {cg_sl_tmp.name[i] ? cg_sl_tmp.name[i] : ' ', 0};
-        int32_t w = c[0] == ' ' ? 7 : text_w(&AF_M, c);
-        if (cg_row == 0u && i == cg_sl_pos)
-            cv_rect(x, 84, w, 2, FA_OR);
-        fa_pl_text(x, 68, &AF_M, c, FA_CR, FA_POP);
-        x += w + 1;
+    cv_text_r(228, 13 - fa_cap_y(&AF_M), &AF_M, b, FA_MU, FA_POP);
+    for (i = 0; i < 2u; i++) {                            /* the two texts, letter by letter, the cursor under its letter */
+        const char *t = i ? cg_sl_tmp.note : cg_sl_tmp.name;
+        int hot = cg_row == (i ? 3u : 0u);
+        int32_t y = i ? 140 : 40;
+        uint16_t bg = hot ? fa_mix(FA_POP, FA_OR, 60u) : FA_POP;
+        if (hot)
+            cv_rect(8, y - 4, 224, 40, bg);
+        fa_pl_text(14, y, &AF_X, i ? "NOTA" : "NOME", hot ? FA_OR : FA_MU, bg);
+        x = 14;
+        {
+            uint32_t j;
+            for (j = 0; j < 16u; j++) {
+                char c[2] = {t[j] ? t[j] : ' ', 0};
+                int32_t w = c[0] == ' ' ? 9 : text_w(&AF_M, c);
+                if (hot && j == cg_sl_pos)
+                    cv_rect(x, y + 32, w, 2, FA_OR);
+                fa_pl_text(x, y + 14, &AF_M, c, FA_WH, bg);
+                x += w + 1;
+            }
+        }
     }
     cg_name_of(b, cg_sl_tmp.slot);
-    cg_row_s(96, "SOM", b, cg_row == 1u);
+    cg_line(88, "SOM", b, cg_row == 1u);
     if (cg_sl_tmp.bpm)
         fmt_int(b, cg_sl_tmp.bpm);
     else
         str_cpy(b, "-", 2);
-    cg_row_s(114, "ANDAMENTO", b, cg_row == 2u);
-    cg_row_s(132, "NOTA", "", cg_row == 3u);
-    x = 22;
-    for (i = 0; i < 16u; i++) {
-        char c[2] = {cg_sl_tmp.note[i] ? cg_sl_tmp.note[i] : ' ', 0};
-        int32_t w = c[0] == ' ' ? 6 : text_w(&AF_S, c);
-        if (cg_row == 3u && i == cg_sl_pos)
-            cv_rect(x, 162, w, 2, FA_OR);
-        fa_pl_text(x, 150, &AF_S, c, FA_CR, FA_POP);
-        x += w + 1;
-    }
-    fa_pc_text(120, 176, &AF_X, "K2 MOVE A LETRA \xB7 K6 LINHA \xB7 K7 MUDA", FA_MU, FA_POP);
-    cg_hint("BT SALVA \xB7 OUTRO BOT\xC3O CANCELA");
+    cg_line(112, "ANDAMENTO", b, cg_row == 2u);
+    cg_hint2("< > LINHA \xB7 K2 LETRA", "BT SALVA");
 }
 static void cg_draw_toast(void)
 {
@@ -1324,8 +1390,7 @@ static void cg_draw(void)                                 /* fa_scene: our scree
     case CG_CHORD: cg_draw_chord(); break;
     case CG_FXMAP: cg_draw_fx(); break;
     case CG_PADS: cg_draw_pads(); break;
-    case CG_SAVE:
-    case CG_ASK: cg_draw_save(); break;
+    case CG_SAVE: cg_draw_save(); break;
     case CG_FULL: cg_draw_full(); break;
     case CG_SET: cg_draw_set(); break;
     case CG_SLEDIT: cg_draw_sledit(); break;
@@ -1361,8 +1426,7 @@ static uint32_t cg_sig(void)                              /* fa_signature: what 
         h = (h ^ cg_mt_seq ^ (uint32_t)((uint32_t)(fm1_ms - cg_beat_ms) < 400u) << 16) * 16777619u;
     if (cg_scr == CG_FULL)
         h = (h ^ cg_full_slot) * 16777619u;
-    if (cg_scr == CG_ASK)
-        h = (h ^ (uint32_t)cg_goto) * 16777619u;
+    h = (h ^ cg_page ^ (uint32_t)cg_draft.ok << 4) * 16777619u;
     if (cg_padmode == 1u)
         h = (h ^ cg_drum_seq ^ (uint32_t)cg_kit << 16 ^ (uint32_t)(cg_drum_until != 0u) << 18) * 16777619u;
     if (cg_drum_last < 16u) {
@@ -1400,7 +1464,7 @@ static void cg_leds(uint8_t *nl)                          /* fa_leds: the button
     led_put(nl, panel.btn[B_ENV], cg_ch_on);
     led_put(nl, panel.btn[B_SCL], cg_scr == CG_CHORD);
     led_put(nl, panel.btn[B_LFO], cg_fx_lock || cg_pad_isr == 2u);
-    led_put(nl, panel.btn[B_SAVE], fa_sv || cg_scr == CG_SAVE || cg_scr == CG_ASK || cg_dirty);
+    led_put(nl, panel.btn[B_SAVE], fa_sv || cg_scr == CG_SAVE || cg_dirty);
 }
 #if BOARD_SMK37
 static void fa_pad(uint32_t p, uint32_t rgb, uint32_t lv);   /* (fmini_app.c, below) */
